@@ -1491,6 +1491,10 @@ async fn logs_f_whose_wait_ends_stopped_prints_the_stored_copy_and_exits_0() {
         "active",
         json!([{"replica": 0, "status": "failed", "failure_reason": "no_capacity"}]),
     );
+    // A sandbox with no GPU.
+    let mut full_without_a_gpu = full.clone();
+    full_without_a_gpu["gpu"] = json!(null);
+    full_without_a_gpu["gpu_model"] = json!(null);
     let unpaid = |instance: serde_json::Value| {
         let mut s = sandbox(ID, "box", "ended", json!([instance]));
         s["end_reason"] = json!("unpaid");
@@ -1525,6 +1529,13 @@ async fn logs_f_whose_wait_ends_stopped_prints_the_stored_copy_and_exits_0() {
             format!(
                 "`{ID}`'s instance stopped (no_capacity). No `h100:1` was free. Run `hedra-cli \
                  sandbox gpus`, then create another."
+            ),
+        ),
+        (
+            vec![at(&creating), at(&full_without_a_gpu)],
+            format!(
+                "`{ID}`'s instance stopped (no_capacity). No capacity was free for it. Create \
+                 another."
             ),
         ),
         (
