@@ -531,7 +531,7 @@ pub(crate) fn ended_step(s: &hedra_cli_sdk::api::Sandbox, replica: i64) -> Strin
                 .find_map(|i| i.failure_reason.as_ref())
         });
     match failure {
-        Some(SandboxFailureReason::NoCapacity) => capacity_line(&s.gpu),
+        Some(SandboxFailureReason::NoCapacity) => capacity_line(s.gpu.as_deref()),
         Some(
             SandboxFailureReason::QuotaExceeded
             | SandboxFailureReason::ImagePullFailed
@@ -567,8 +567,12 @@ fn another_line() -> String {
     )
 }
 
-/// For a sandbox that never started because no GPU of its shape was free.
-fn capacity_line(gpu: &str) -> String {
+/// For a sandbox that never started because no GPU of its shape was free,
+/// or, for one with no GPU, no capacity.
+fn capacity_line(gpu: Option<&str>) -> String {
+    let Some(gpu) = gpu else {
+        return "No capacity was free for it. Create another.".to_string();
+    };
     escape_controls(&format!(
         "No `{gpu}` was free. Run `{}`, then create another.",
         render::GPUS_COMMAND
@@ -1192,7 +1196,7 @@ pub(crate) enum NoTerminal {
     ExecT,
     /// `shell`: a command runs without one through `exec`.
     Shell,
-    /// `shell --gpu`: no form of it runs without a terminal.
+    /// `shell --image`: no form of it runs without a terminal.
     GpuShell,
 }
 
@@ -1754,6 +1758,18 @@ mod tests {
     const ANOTHER: &str = "Create another, or run `hedra-cli sandbox ls` for the running ones.";
     const CAPACITY: &str =
         "No `rtx4090:1` was free. Run `hedra-cli sandbox gpus`, then create another.";
+
+    /// A sandbox with no GPU has a null `gpu`, so its capacity line names none.
+    #[test]
+    fn a_sandbox_with_no_gpu_that_found_no_capacity_names_no_gpu() {
+        let mut s = active_with(replica("failed", Some("no_capacity"), false));
+        s.gpu = None;
+        s.gpu_model = None;
+        assert_eq!(
+            exited_line(&s, "box", 0).unwrap(),
+            "`box`'s instance stopped (no_capacity). No capacity was free for it. Create another."
+        );
+    }
 
     #[test]
     fn a_stopped_replica_on_an_active_sandbox_names_the_logs_command() {

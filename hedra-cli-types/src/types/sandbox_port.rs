@@ -8,7 +8,7 @@ pub struct SandboxPort {
     /// The port the image serves on: 1 to 65535, other than 18000, which the sandbox reserves.
     #[serde(default)]
     pub port: i64,
-    /// An absolute HTTP path on `port` that the readiness probe requests, at most 256 characters.
+    /// An absolute HTTP path on `port` that the readiness probe requests, at most 256 characters. Not available to a sandbox with no `gpu`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health: Option<String>,
     /// Who can call the port. `none`, the default: any client that reaches `url` or `internet_url`, and any authentication is your server's own. `token`: only a client that also sends an endpoint token from `POST /sandboxes/{sandbox}/endpoint-token` with each request. Each create sets it: a create that leaves it out serves the port to any caller, also when an earlier sandbox of the same name used `token`.

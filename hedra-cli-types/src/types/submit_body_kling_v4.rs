@@ -3,28 +3,28 @@ pub use crate::prelude::*;
 use super::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct SubmitBodySeedance15Pro {
-    pub input: InputSeedance15Pro,
+pub struct SubmitBodyKlingV4 {
+    pub input: InputKlingV4,
     /// URL to receive a signed completion webhook.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub webhook: Option<String>,
 }
 
-impl SubmitBodySeedance15Pro {
-    pub fn builder() -> SubmitBodySeedance15ProBuilder {
-        <SubmitBodySeedance15ProBuilder as Default>::default()
+impl SubmitBodyKlingV4 {
+    pub fn builder() -> SubmitBodyKlingV4Builder {
+        <SubmitBodyKlingV4Builder as Default>::default()
     }
 }
 
 #[derive(Clone, PartialEq, Default, Debug)]
 #[non_exhaustive]
-pub struct SubmitBodySeedance15ProBuilder {
-    input: Option<InputSeedance15Pro>,
+pub struct SubmitBodyKlingV4Builder {
+    input: Option<InputKlingV4>,
     webhook: Option<String>,
 }
 
-impl SubmitBodySeedance15ProBuilder {
-    pub fn input(mut self, value: InputSeedance15Pro) -> Self {
+impl SubmitBodyKlingV4Builder {
+    pub fn input(mut self, value: InputKlingV4) -> Self {
         self.input = Some(value);
         self
     }
@@ -34,11 +34,11 @@ impl SubmitBodySeedance15ProBuilder {
         self
     }
 
-    /// Consumes the builder and constructs a [`SubmitBodySeedance15Pro`].
+    /// Consumes the builder and constructs a [`SubmitBodyKlingV4`].
     /// This method will fail if any of the following fields are not set:
-    /// - [`input`](SubmitBodySeedance15ProBuilder::input)
-    pub fn build(self) -> Result<SubmitBodySeedance15Pro, BuildError> {
-        Ok(SubmitBodySeedance15Pro {
+    /// - [`input`](SubmitBodyKlingV4Builder::input)
+    pub fn build(self) -> Result<SubmitBodyKlingV4, BuildError> {
+        Ok(SubmitBodyKlingV4 {
             input: self.input.ok_or_else(|| BuildError::missing_field("input"))?,
             webhook: self.webhook,
         })
