@@ -76,9 +76,6 @@ pub(crate) fn describe(error: &CallError) -> String {
 /// A create's outcome.
 pub(crate) enum Created {
     Sandbox(Box<Sandbox>),
-    /// A spot create whose answer is not a spot sandbox: an API from before
-    /// `spot` created it on demand, at the on-demand price.
-    OnDemand(Box<Sandbox>),
     /// A definitive refusal: nothing was created.
     Refused(Failure),
     /// The sandbox may or may not exist.
@@ -108,8 +105,7 @@ pub(crate) async fn create(
 }
 
 /// [`create`], with `spot: {}` in the request when `spot` is set: a sandbox
-/// on capacity its provider can take back, at the spot price. The answer to
-/// a spot create that is not a spot sandbox is [`Created::OnDemand`].
+/// on capacity its provider can take back, at the spot price.
 pub(crate) async fn create_as(
     api: &Api,
     body: &CreateSandboxRequest,
@@ -145,10 +141,9 @@ pub(crate) async fn create_as(
                 api.quiet.create(body, Some(options())),
             )
             .await
-            .map(|sandbox| Created::Sandbox(Box::new(sandbox)))
         };
         let error = match answer {
-            Ok(created) => return created,
+            Ok(sandbox) => return Created::Sandbox(Box::new(sandbox)),
             Err(e) => e,
         };
         let subject = Some(body.name.as_str());
@@ -191,20 +186,18 @@ pub(crate) async fn create_as(
 /// One `POST /sandboxes` with `spot: {}` beside `body`'s fields, as the
 /// generated `create` sends it but for that field, which this build's
 /// request type does not carry. `spot` is an object and never a boolean: the
-/// route takes its options there later. The answer's own `spot` says whether
-/// the sandbox is one; an API from before the field ignores it and creates
-/// the sandbox on demand.
+/// route takes its options there later. An API from before the field refuses
+/// it as one it does not know, and creates nothing.
 async fn create_spot(
     api: &Api,
     body: &CreateSandboxRequest,
     options: RequestOptions,
-) -> Result<Created, hedra_cli_sdk::ApiError> {
+) -> Result<Sandbox, hedra_cli_sdk::ApiError> {
     let mut request = serde_json::to_value(body).map_err(hedra_cli_sdk::ApiError::Serialization)?;
     if let Some(fields) = request.as_object_mut() {
         fields.insert("spot".to_string(), serde_json::json!({}));
     }
-    let raw: serde_json::Value = api
-        .quiet
+    api.quiet
         .http_client
         .execute_request(
             reqwest::Method::POST,
@@ -213,19 +206,12 @@ async fn create_spot(
             None,
             Some(options),
         )
-        .await?;
-    let sandbox: Sandbox =
-        serde_json::from_value(raw.clone()).map_err(hedra_cli_sdk::ApiError::Serialization)?;
-    Ok(if is_spot(&raw) {
-        Created::Sandbox(Box::new(sandbox))
-    } else {
-        Created::OnDemand(Box::new(sandbox))
-    })
+        .await
 }
 
 /// Whether a sandbox, as the API answered it, is a spot one: `spot` is an
 /// object, null or absent otherwise.
-pub(crate) fn is_spot(raw: &serde_json::Value) -> bool {
+fn is_spot(raw: &serde_json::Value) -> bool {
     raw.get("spot").is_some_and(serde_json::Value::is_object)
 }
 
@@ -249,7 +235,7 @@ fn spot_capacity(a: &Answer, failure: Failure) -> Failure {
             "On-demand `{gpu}` is free: create it again without `--spot`, at the on-demand price."
         ),
         Some(false) => format!(
-            "None is free on demand either. Run `{}`.",
+            "No on-demand capacity is reported free either. Run `{}`.",
             super::render::GPUS_COMMAND
         ),
         None => format!(
@@ -363,9 +349,10 @@ pub(crate) fn readiness(s: &Sandbox, waiter: Waiter) -> Readiness {
         }
         SandboxStatus::Stopping | SandboxStatus::Ended => {
             let reason = stop_reason(s).unwrap_or_else(|| "no reason given".to_string());
+            let preempted = super::render::preempted_note(s, waiter.replica().unwrap_or(0));
             return Readiness::Failed(Failure::new(
                 Class::NotReady,
-                format!("`{name}` stopped before it was ready: {reason}."),
+                format!("`{name}` stopped before it was ready: {reason}.{preempted}"),
             ));
         }
         SandboxStatus::Active => {}
@@ -1134,16 +1121,37 @@ mod tests {
             f.message,
             "Replica 0 of `train` failed to start: start_failed."
         );
+        // A sandbox that ended `preempted` during the wait.
+        let s = sandbox(
+            "ended",
+            instance("failed", Some("preempted")),
+            Some("preempted"),
+        );
+        let Readiness::Failed(f) = readiness(&s, Waiter::Stops) else {
+            panic!("an ended sandbox is a failure");
+        };
+        assert_eq!(
+            f.message,
+            "`train` stopped before it was ready: preempted. The provider took its GPU back, \
+             and the charge stopped then; its disk is gone."
+        );
     }
 
-    fn answered(spot: serde_json::Value, extra: serde_json::Value) -> Answer {
+    /// A no-capacity answer with `spot` set to `spot`, or without the key
+    /// when `spot` is None.
+    fn answered(spot: Option<serde_json::Value>, extra: serde_json::Value) -> Answer {
         let mut raw = serde_json::to_value(sandbox(
             "active",
             instance("failed", Some("no_capacity")),
             None,
         ))
         .unwrap();
-        raw["spot"] = spot;
+        match spot {
+            Some(spot) => raw["spot"] = spot,
+            None => {
+                raw.as_object_mut().unwrap().remove("spot");
+            }
+        }
         if let Some(extra) = extra.as_object() {
             for (key, value) in extra {
                 raw[key] = value.clone();
@@ -1164,28 +1172,34 @@ mod tests {
 
     #[test]
     fn a_spot_sandbox_with_no_capacity_says_whether_on_demand_has_room() {
-        let free = no_capacity(&answered(json!({}), json!({"on_demand_available": true})));
+        let free = no_capacity(&answered(
+            Some(json!({})),
+            json!({"on_demand_available": true}),
+        ));
         assert_eq!(free.class, Class::NoCapacity);
         assert_eq!(
             free.message,
             "No spot `h100:1` is free right now. On-demand `h100:1` is free: create it again \
              without `--spot`, at the on-demand price."
         );
-        let full = no_capacity(&answered(json!({}), json!({"on_demand_available": false})));
+        let full = no_capacity(&answered(
+            Some(json!({})),
+            json!({"on_demand_available": false}),
+        ));
         assert_eq!(
             full.message,
-            "No spot `h100:1` is free right now. None is free on demand either. Run \
-             `hedra-cli sandbox gpus`."
+            "No spot `h100:1` is free right now. No on-demand capacity is reported free \
+             either. Run `hedra-cli sandbox gpus`."
         );
         // An API that does not say: no promise either way.
-        let unsaid = no_capacity(&answered(json!({}), json!({})));
+        let unsaid = no_capacity(&answered(Some(json!({})), json!({})));
         assert_eq!(
             unsaid.message,
             "No spot `h100:1` is free right now. A spot sandbox is never moved to on-demand: \
              run `hedra-cli sandbox gpus`, or create it again without `--spot`."
         );
         // On the failed instance, where a later API may put it.
-        let mut on_instance = answered(json!({}), json!({}));
+        let mut on_instance = answered(Some(json!({})), json!({}));
         on_instance.raw["instances"][0]["on_demand_available"] = json!(true);
         assert!(no_capacity(&on_instance)
             .message
@@ -1194,7 +1208,8 @@ mod tests {
 
     #[test]
     fn an_on_demand_sandbox_with_no_capacity_reads_as_before() {
-        for spot in [json!(null), serde_json::Value::Null] {
+        // `spot: null`, and no `spot` key, as an API from before the field.
+        for spot in [Some(serde_json::Value::Null), None] {
             let f = no_capacity(&answered(spot, json!({"on_demand_available": true})));
             assert_eq!(
                 f.message,
@@ -1202,7 +1217,7 @@ mod tests {
             );
         }
         // Another failure of a spot sandbox is left alone.
-        let mut a = answered(json!({}), json!({}));
+        let mut a = answered(Some(json!({})), json!({}));
         a.raw["instances"][0]["failure_reason"] = json!("start_failed");
         a.sandbox = serde_json::from_value(a.raw.clone()).unwrap();
         assert_eq!(
@@ -1293,25 +1308,33 @@ mod tests {
             );
         }
 
-        /// An API from before `spot` ignores the field and creates the
-        /// sandbox on demand, which the caller must not take for a spot one.
+        /// An API from before `spot` refuses it as a field it does not
+        /// know: nothing is created, and the line says the API is the reason.
         #[tokio::test(flavor = "multi_thread")]
-        async fn a_spot_create_answered_on_demand_is_told_apart() {
-            for answer in [row("creating", "pending"), {
-                let mut r = row("creating", "pending");
-                r["spot"] = json!(null);
-                r
-            }] {
-                let server = MockServer::start().await;
-                Mock::given(method("POST"))
-                    .and(path("/sandboxes"))
-                    .respond_with(ResponseTemplate::new(201).set_body_json(answer))
-                    .mount(&server)
-                    .await;
-                let api = Api::for_tests(&server.uri());
-                let outcome = create_as(&api, &body(), true, "key-1", &short()).await;
-                assert!(matches!(outcome, Created::OnDemand(s) if s.id == "sandbox_1"));
-            }
+        async fn a_spot_create_refused_as_unknown_says_the_api_does_not_take_it() {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/sandboxes"))
+                .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                    "error": {"code": "INVALID_ARGUMENT",
+                              "message": "spot: Extra inputs are not permitted",
+                              "param": "spot",
+                              "details": [{"field": "spot",
+                                           "message": "spot: Extra inputs are not permitted",
+                                           "reason": "unknown"}]},
+                })))
+                .mount(&server)
+                .await;
+            let api = Api::for_tests(&server.uri());
+            let Created::Refused(f) = create_as(&api, &body(), true, "key-1", &short()).await
+            else {
+                panic!("a 400 is a refusal");
+            };
+            assert_eq!(
+                f.message,
+                "This API does not take `--spot` yet. Leave it out to create the sandbox on demand."
+            );
+            assert_eq!(posts(&server).await.len(), 1);
         }
 
         /// Without `--spot` the request carries no `spot` at all.

@@ -372,8 +372,9 @@ hedra-cli sandbox restart train --replica 1 --no-wait
 
 A spot sandbox runs on a GPU its provider can take back, at a lower price.
 `hedra-cli sandbox gpus` lists each model's spot price and whether one is free
-(`spot_usd_per_gpu_hour` and `spot_available`) beside its on-demand ones; a model with no
-spot price is not offered spot.
+(`spot_usd_per_gpu_hour` and `spot_available` in the table; `spot.usd_per_gpu_hour` and
+`spot.available` with `--format json`) beside its on-demand ones; a model with no spot
+price is not offered spot.
 
 - **Create one:** `sandbox shell --gpu <MODEL:COUNT> --image <REF> --spot`. `sandbox create`
   takes the request's `spot` field, an object, once this build's API spec carries it:
@@ -383,13 +384,15 @@ spot price is not offered spot.
   `preempted`, its disk is lost, and the charge stops at that moment. Save what matters
   outside the sandbox as the work goes.
 - **There is no fallback to on-demand.** When no spot GPU is free the sandbox fails with
-  `no_capacity` (exit 14) and nothing is created at the on-demand price. The message says
-  whether an on-demand GPU is free; run the command again without `--spot` to use it.
+  `no_capacity` and nothing is created at the on-demand price. `shell --gpu --spot` then
+  stops the sandbox and exits 255, as it does for any failure before the shell opens. The
+  message says whether on-demand capacity is reported free; run the command again without
+  `--spot` to use it.
 - **`sandbox ls` marks a spot sandbox** in its `gpu` column, `b300:1 (spot)`, and
   `sandbox get` shows `spot`. `--format json` prints `spot` as the API sent it: an object
   for a spot sandbox, null otherwise.
-- **`shell --gpu --spot` against an API that does not take `spot` yet** stops the sandbox
-  it was given, since that one is on demand, and exits 255.
+- **An API that does not take `spot` yet refuses `--spot`** and creates nothing; leave
+  out `--spot` to create the sandbox on demand.
 
 #### Replicas
 

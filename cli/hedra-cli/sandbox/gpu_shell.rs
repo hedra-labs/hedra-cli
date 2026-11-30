@@ -48,15 +48,6 @@ pub(crate) struct GpuShell {
 const SPOT_NOTE: &str = "Spot: the provider can take the GPU back at any time, with about a \
     minute's warning. The sandbox then ends, its disk is lost, and it is not moved to on-demand.";
 
-/// After a `--spot` create that an API from before `spot` answered with an
-/// on-demand sandbox.
-fn on_demand_instead(name: &str) -> Failure {
-    Failure::rejected(format!(
-        "Hedra created `{name}` on demand, not spot, at the on-demand price: this API does not \
-         take `--spot` yet."
-    ))
-}
-
 static CREATED: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 
 /// Records the sandbox this invocation created, its name and id, for the
@@ -142,7 +133,7 @@ pub(crate) async fn run(
     }
 
     let started = Instant::now();
-    let (sandbox, interrupted, on_demand) =
+    let (sandbox, interrupted) =
         match create(api, &shell, &mut signals, json_errors, &Timing::default()).await {
             Ok(created) => created,
             Err(code) => return code,
@@ -161,12 +152,6 @@ pub(crate) async fn run(
     if let Some(sig) = interrupted {
         // The create was finished only so the sandbox could be stopped.
         return stopper.stop(sig.class().code(), false, &mut signals).await;
-    }
-    if on_demand {
-        // Not what was asked for, and dearer: stop it before it is used.
-        return stopper
-            .stop_after(&on_demand_instead(&name), &mut signals)
-            .await;
     }
 
     let mut say = |l: &str| note(l);
@@ -210,7 +195,7 @@ async fn create(
     signals: &mut impl NextSig,
     json_errors: bool,
     timing: &Timing,
-) -> Result<(Sandbox, Option<Sig>, bool), i32> {
+) -> Result<(Sandbox, Option<Sig>), i32> {
     // The first signal, whose code a finished create exits with, and whether
     // a Ctrl-C has come, so the next abandons the create.
     let mut interrupted: Option<Sig> = None;
@@ -265,8 +250,7 @@ async fn create(
             }
         };
         match outcome {
-            Created::Sandbox(s) => return Ok((*s, interrupted, false)),
-            Created::OnDemand(s) => return Ok((*s, interrupted, true)),
+            Created::Sandbox(s) => return Ok((*s, interrupted)),
             Created::Refused(f) if f.reason.as_deref() == Some("ALREADY_EXISTS") => {
                 // A live sandbox of the caller's holds the generated name;
                 // nothing was created.
@@ -417,9 +401,10 @@ async fn kept(api: &Api, id: &str, name: &str, replica: i64, signals: &mut impl 
     let reason = render::stop_reason(&s)
         .map(|r| escape_controls(&r))
         .unwrap_or_else(|| "no reason given".into());
+    let preempted = render::preempted_note(&s, replica);
     match s.status {
-        SandboxStatus::Ended => format!("The sandbox stopped: {reason}."),
-        SandboxStatus::Stopping => format!("The sandbox is stopping: {reason}."),
+        SandboxStatus::Ended => format!("The sandbox stopped: {reason}.{preempted}"),
+        SandboxStatus::Stopping => format!("The sandbox is stopping: {reason}.{preempted}"),
         _ => stream::instance_stopped(&s, replica).unwrap_or_else(running),
     }
 }

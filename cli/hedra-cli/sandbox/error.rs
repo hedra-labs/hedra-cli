@@ -202,10 +202,14 @@ impl Failure {
 }
 
 /// A create's refusal of `spot`, by the reason its field error carries:
-/// spot is not on for the workspace, or the GPU model has no spot price.
-/// Neither creates anything, and nothing falls back to on-demand.
+/// the API does not take the field yet, spot is not on for the workspace, or
+/// the GPU model has no spot price. None creates anything, and nothing falls
+/// back to on-demand.
 fn spot_refusal(reason: Option<&str>, message: &str) -> String {
     match reason {
+        Some("unknown") => "This API does not take `--spot` yet. Leave it out to create the \
+             sandbox on demand."
+            .to_string(),
         Some("unsupported_value") => "Spot sandboxes are not available to this workspace yet. \
              Leave out `--spot` to create it on demand."
             .to_string(),
@@ -217,7 +221,14 @@ fn spot_refusal(reason: Option<&str>, message: &str) -> String {
         _ if message.is_empty() => {
             "Hedra refused `--spot`. Leave it out to create the sandbox on demand.".to_string()
         }
-        _ => format!("{message} Leave out `--spot` to create it on demand."),
+        _ => {
+            let stop = if message.ends_with(['.', '!', '?']) {
+                ""
+            } else {
+                "."
+            };
+            format!("{message}{stop} Leave out `--spot` to create it on demand.")
+        }
     }
 }
 
@@ -453,6 +464,22 @@ mod tests {
         assert_eq!(
             spot_refused(None).message,
             "spot is not supported here. Leave out `--spot` to create it on demand."
+        );
+        // An API from before `spot` refuses it as a field it does not know.
+        assert_eq!(
+            spot_refused(Some("unknown")).message,
+            "This API does not take `--spot` yet. Leave it out to create the sandbox on demand."
+        );
+        // A sentence of the server's without a full stop gets one.
+        let body = json!({
+            "error": {"code": "INVALID_ARGUMENT", "message": "spot: no", "param": "spot",
+                      "details": [{"field": "spot", "message": "no", "reason": "later"}]},
+        });
+        assert_eq!(
+            HttpError::new(400, &body.to_string())
+                .classify(None)
+                .message,
+            "spot: no. Leave out `--spot` to create it on demand."
         );
     }
 

@@ -444,14 +444,24 @@ fn spot_flag(mut value: Value) -> Value {
 /// `sandbox gpus` — each model's `spot` entry as two columns beside its
 /// on-demand ones, `spot_usd_per_gpu_hour` and `spot_available`, in place of
 /// the five the renderer would flatten the entry into. A model with no spot
-/// entry shows both empty. A list in which no row has the `spot` field, as an
-/// API from before it answers, passes through unchanged, and `--format json`
-/// keeps the whole entry.
+/// entry shows both empty. A list with no spot entry at all, which is what a
+/// workspace without spot gets (`spot: null` on every row), shows neither
+/// column, and `--format json` keeps the whole entry.
 fn gpu_rows(mut value: Value) -> Value {
     let Some(Value::Array(rows)) = value.get_mut("data") else {
         return value;
     };
-    if !rows.iter().any(|row| row.get("spot").is_some()) {
+    if !rows
+        .iter()
+        .any(|row| row.get("spot").is_some_and(Value::is_object))
+    {
+        for row in rows.iter_mut() {
+            if let Some(fields) = row.as_object_mut() {
+                if fields.get("spot").is_some_and(Value::is_null) {
+                    fields.remove("spot");
+                }
+            }
+        }
         return value;
     }
     for row in rows.iter_mut() {
@@ -1448,6 +1458,23 @@ mod tests {
             {"gpu_model": "h100", "usd_per_gpu_hour": 2.5, "available": true},
         ]});
         assert_eq!(gpu_rows(list.clone()), list);
+    }
+
+    #[test]
+    fn sandbox_gpus_for_a_workspace_without_spot_shows_no_spot_columns() {
+        let list = json!({"data": [
+            {"gpu_model": "h100", "usd_per_gpu_hour": 2.5, "available": true, "spot": null},
+            {"gpu_model": "b300", "usd_per_gpu_hour": 8.25, "available": false, "spot": null},
+        ]});
+        let rows = gpu_rows(list);
+        assert_eq!(
+            rows["data"],
+            json!([
+                {"gpu_model": "h100", "usd_per_gpu_hour": 2.5, "available": true},
+                {"gpu_model": "b300", "usd_per_gpu_hour": 8.25, "available": false},
+            ])
+        );
+        assert!(!render(&rows).contains("spot"));
     }
 
     #[test]

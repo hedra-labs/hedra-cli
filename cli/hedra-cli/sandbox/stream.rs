@@ -1789,14 +1789,23 @@ mod tests {
             exited_line(&never, "box", 0).unwrap(),
             format!("`box`'s instance stopped (preempted). {TAKEN_BACK} {ANOTHER}")
         );
-        // An ended sandbox names it in its stop reason.
+        // A preempted sandbox ends `preempted`.
         let mut ended = serde_json::to_value(&ran).unwrap();
         ended["status"] = serde_json::json!("ended");
-        ended["end_reason"] = serde_json::json!("instance_failed");
+        ended["end_reason"] = serde_json::json!("preempted");
         let ended: hedra_cli_sdk::api::Sandbox = serde_json::from_value(ended).unwrap();
         assert_eq!(
             state_line(&ended, "box", 0),
-            format!("`box` is ended (instance_failed (preempted)). {TAKEN_BACK}")
+            format!("`box` is ended (preempted). {TAKEN_BACK}")
+        );
+        // The end reason alone is enough, as an ended read may not list the
+        // instance's failure.
+        let mut bare = serde_json::to_value(&ended).unwrap();
+        bare["instances"][0]["failure_reason"] = serde_json::Value::Null;
+        let bare: hedra_cli_sdk::api::Sandbox = serde_json::from_value(bare).unwrap();
+        assert_eq!(
+            state_line(&bare, "box", 0),
+            format!("`box` is ended (preempted). {TAKEN_BACK}")
         );
         // Another reason reads as it did.
         let oom = active_with(replica("failed", Some("oom_killed"), true));
