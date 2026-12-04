@@ -405,10 +405,9 @@ async fn kept(api: &Api, id: &str, name: &str, replica: i64, signals: &mut impl 
     let reason = render::stop_reason(&s)
         .map(|r| escape_controls(&r))
         .unwrap_or_else(|| "no reason given".into());
-    let preempted = render::preempted_note(&s, replica);
     match s.status {
-        SandboxStatus::Ended => format!("The sandbox stopped: {reason}.{preempted}"),
-        SandboxStatus::Stopping => format!("The sandbox is stopping: {reason}.{preempted}"),
+        SandboxStatus::Ended => format!("The sandbox stopped: {reason}."),
+        SandboxStatus::Stopping => format!("The sandbox is stopping: {reason}."),
         _ => stream::instance_stopped(&s, replica).unwrap_or_else(running),
     }
 }

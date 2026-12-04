@@ -31,43 +31,6 @@ pub(crate) fn stop_reason(s: &Sandbox) -> Option<String> {
     })
 }
 
-/// What `preempted` means, after a line that names it: the sandbox ran on
-/// spot capacity and Hedra reclaimed its GPU.
-pub(crate) const PREEMPTED: &str =
-    "Hedra reclaimed its GPU, and the charge stopped then; its disk is gone.";
-
-/// Whether Hedra reclaimed this spot instance's GPU.
-pub(crate) fn preempted(reason: &hedra_cli_sdk::api::SandboxFailureReason) -> bool {
-    matches!(reason, hedra_cli_sdk::api::SandboxFailureReason::Preempted)
-}
-
-/// [`PREEMPTED`] with a leading space when the sandbox ended `preempted`,
-/// or the instance at `replica` was preempted, or, when that one has no
-/// failure and the sandbox ended `instance_failed`, another instance was;
-/// else nothing.
-pub(crate) fn preempted_note(s: &Sandbox, replica: i64) -> String {
-    let ended_preempted = s
-        .end_reason
-        .as_ref()
-        .is_some_and(|r| matches!(r, hedra_cli_sdk::api::SandboxEndReason::Preempted));
-    let instances = || s.instances.iter().flatten();
-    let own = instances()
-        .find(|i| i.replica == replica)
-        .and_then(|i| i.failure_reason.as_ref());
-    let reason = own.or_else(|| {
-        if s.end_reason == Some(hedra_cli_sdk::api::SandboxEndReason::InstanceFailed) {
-            instances().find_map(|i| i.failure_reason.as_ref())
-        } else {
-            None
-        }
-    });
-    if ended_preempted || reason.is_some_and(preempted) {
-        format!(" {PREEMPTED}")
-    } else {
-        String::new()
-    }
-}
-
 /// The generated command that stops `sandbox`, a name or an id.
 pub(crate) fn stop_command(sandbox: &str) -> String {
     format!("hedra-cli sandbox stop --sandbox {sandbox}")

@@ -401,9 +401,9 @@ price is not offered spot.
 - **There is no fallback to on-demand.** When no spot GPU is free the sandbox waits
   while a spot machine is launched. It fails with `no_capacity` if none can be launched
   within the scheduling limit; nothing is created at the on-demand price. `shell --gpu --spot` then
-  stops the sandbox and exits 255, as it does for any failure before the shell opens. The
-  message says whether on-demand capacity is reported free; run the command again without
-  `--spot` to use it.
+  stops the sandbox and exits 255, as it does for any failure before the shell opens. The API
+  exposes `on_demand_available` in JSON when it can report retry capacity; create again
+  without `--spot` to request on-demand capacity.
 - **`sandbox ls` marks a spot sandbox** in its `gpu` column, `b300:1 (spot)`, and
   `sandbox get` shows `spot`. `--format json` prints `spot` as the API sent it: an object
   for a spot sandbox, null otherwise.

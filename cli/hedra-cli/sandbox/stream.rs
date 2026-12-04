@@ -482,9 +482,6 @@ fn exited_line(s: &hedra_cli_sdk::api::Sandbox, name: &str, replica: i64) -> Opt
     let whose = whose(name, replica);
     let step = ended_step(s, replica);
     let line = match &instance.failure_reason {
-        Some(f) if render::preempted(f) => {
-            format!("{whose} stopped ({f}). {} {step}", render::PREEMPTED)
-        }
         Some(f) => format!("{whose} stopped ({f}). {step}"),
         None => format!("{whose} stopped. {step}"),
     };
@@ -599,11 +596,10 @@ pub(crate) fn get_line(id: &str) -> String {
 /// or that its instance stopped when an active sandbox's `replica` has, the
 /// server's text escaped.
 pub(crate) fn state_line(s: &hedra_cli_sdk::api::Sandbox, name: &str, replica: i64) -> String {
-    let preempted = render::preempted_note(s, replica);
     let line = match render::stop_reason(s) {
-        Some(reason) => format!("`{name}` is {} ({reason}).{preempted}", s.status),
+        Some(reason) => format!("`{name}` is {} ({reason}).", s.status),
         None => match replica_at(s, replica).and_then(|i| i.failure_reason.as_ref()) {
-            Some(f) => format!("{} stopped ({f}).{preempted}", whose(name, replica)),
+            Some(f) => format!("{} stopped ({f}).", whose(name, replica)),
             // An active sandbox reads as running without this.
             None if s.status == SandboxStatus::Active
                 && replica_at(s, replica).is_some_and(|i| {
@@ -636,14 +632,13 @@ pub(crate) async fn lost_detail(api: &Api, id: &str, replica: i64) -> String {
         return "The sandbox is still running.".to_string();
     };
     let reason = render::stop_reason(&s).map(|r| escape_controls(&r));
-    let preempted = render::preempted_note(&s, replica);
     match s.status {
         SandboxStatus::Ended => format!(
-            "The sandbox stopped: {}.{preempted}",
+            "The sandbox stopped: {}.",
             reason.unwrap_or_else(|| "no reason given".into())
         ),
         SandboxStatus::Stopping => format!(
-            "The sandbox is stopping: {}.{preempted}",
+            "The sandbox is stopping: {}.",
             reason.unwrap_or_else(|| "no reason given".into())
         ),
         _ => instance_stopped(&s, replica)
@@ -665,9 +660,6 @@ pub(crate) fn instance_stopped(s: &hedra_cli_sdk::api::Sandbox, replica: i64) ->
         n => format!("The sandbox's replica {n}"),
     };
     Some(match &i.failure_reason {
-        Some(f) if render::preempted(f) => {
-            format!("{whose} stopped ({f}). {}", render::PREEMPTED)
-        }
         Some(f) => format!("{whose} stopped ({}).", escape_controls(&f.to_string())),
         None => format!("{whose} stopped."),
     })
@@ -1766,30 +1758,28 @@ mod tests {
     const ANOTHER: &str = "Create another, or run `hedra-cli sandbox ls` for the running ones.";
     const CAPACITY: &str =
         "No `rtx4090:1` was free. Run `hedra-cli sandbox gpus`, then create another.";
-    const TAKEN_BACK: &str =
-        "Hedra reclaimed its GPU, and the charge stopped then; its disk is gone.";
 
-    /// Each line that prints `preempted` explains what it means.
+    /// Preemption is reported through the API reason without additional interpretation.
     #[test]
-    fn a_preempted_instance_is_explained_wherever_it_is_named() {
+    fn a_preempted_instance_preserves_the_api_reason_wherever_it_is_named() {
         let ran = active_with(replica("failed", Some("preempted"), true));
         assert_eq!(
             exited_line(&ran, "box", 0).unwrap(),
-            format!("`box`'s instance stopped (preempted). {TAKEN_BACK} {OUTPUT}")
+            format!("`box`'s instance stopped (preempted). {OUTPUT}")
         );
         assert_eq!(
             state_line(&ran, "box", 0),
-            format!("`box`'s instance stopped (preempted). {TAKEN_BACK}")
+            format!("`box`'s instance stopped (preempted).")
         );
         assert_eq!(
             instance_stopped(&ran, 0).unwrap(),
-            format!("The sandbox's instance stopped (preempted). {TAKEN_BACK}")
+            format!("The sandbox's instance stopped (preempted).")
         );
         // Preempted before it started: nothing to read, so create another.
         let never = active_with(replica("failed", Some("preempted"), false));
         assert_eq!(
             exited_line(&never, "box", 0).unwrap(),
-            format!("`box`'s instance stopped (preempted). {TAKEN_BACK} {ANOTHER}")
+            format!("`box`'s instance stopped (preempted). {ANOTHER}")
         );
         // A preempted sandbox ends `preempted`.
         let mut ended = serde_json::to_value(&ran).unwrap();
@@ -1798,7 +1788,7 @@ mod tests {
         let ended: hedra_cli_sdk::api::Sandbox = serde_json::from_value(ended).unwrap();
         assert_eq!(
             state_line(&ended, "box", 0),
-            format!("`box` is ended (preempted). {TAKEN_BACK}")
+            format!("`box` is ended (preempted).")
         );
         // The end reason alone is enough, as an ended read may not list the
         // instance's failure.
@@ -1807,7 +1797,7 @@ mod tests {
         let bare: hedra_cli_sdk::api::Sandbox = serde_json::from_value(bare).unwrap();
         assert_eq!(
             state_line(&bare, "box", 0),
-            format!("`box` is ended (preempted). {TAKEN_BACK}")
+            format!("`box` is ended (preempted).")
         );
         // Another reason reads as it did.
         let oom = active_with(replica("failed", Some("oom_killed"), true));
@@ -1815,24 +1805,6 @@ mod tests {
             state_line(&oom, "box", 0),
             "`box`'s instance stopped (oom_killed)."
         );
-    }
-
-    #[test]
-    fn another_replicas_preemption_is_only_used_for_an_instance_failed_sandbox() {
-        let mut other = replica("failed", Some("preempted"), true);
-        other["replica"] = serde_json::json!(1);
-        let mut s = two_replicas(serde_json::json!([replica("stopped", None, true), other,]));
-        s.status = hedra_cli_sdk::api::SandboxStatus::Ended;
-        s.end_reason = Some(hedra_cli_sdk::api::SandboxEndReason::CallerStopped);
-        assert_eq!(state_line(&s, "box", 0), "`box` is ended (caller_stopped).");
-        assert!(render::preempted_note(&s, 0).is_empty());
-        // The instance that was actually preempted still gets its own note.
-        assert_eq!(render::preempted_note(&s, 1), format!(" {TAKEN_BACK}"));
-        s.end_reason = Some(hedra_cli_sdk::api::SandboxEndReason::InstanceFailed);
-        assert_eq!(render::preempted_note(&s, 0), format!(" {TAKEN_BACK}"));
-        s.status = hedra_cli_sdk::api::SandboxStatus::Active;
-        s.end_reason = None;
-        assert!(render::preempted_note(&s, 0).is_empty());
     }
 
     /// A sandbox with no GPU has a null `gpu`, so its capacity line names none.

@@ -276,9 +276,8 @@ impl Logs<'_> {
                     let reason = render::stop_reason(&s)
                         .map(|r| format!(" ({})", escape_controls(&r)))
                         .unwrap_or_default();
-                    let preempted = render::preempted_note(&s, self.replica);
                     stream::note(format_args!(
-                        "`{}` never started, so it has no output{reason}.{preempted}",
+                        "`{}` never started, so it has no output{reason}.",
                         self.name
                     ));
                     return Ended::Done;

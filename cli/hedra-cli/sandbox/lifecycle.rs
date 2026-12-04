@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use hedra_cli_sandbox::backoff::Backoff;
 use hedra_cli_sdk::api::{
-    CreateSandboxRequest, Sandbox, SandboxEndReason, SandboxFailureReason, SandboxInstance,
-    SandboxInstanceStatus, SandboxStatus,
+    CreateSandboxRequest, Sandbox, SandboxFailureReason, SandboxInstance, SandboxInstanceStatus,
+    SandboxStatus,
 };
 use hedra_cli_sdk::RequestOptions;
 use tokio::time::Instant;
@@ -120,12 +120,12 @@ pub(crate) async fn create(
     };
     let mut backoff = ROUTE_BACKOFF;
     loop {
-        let answer = attempt(
+        let error = match attempt(
             timing.create_attempt,
             api.quiet.create(body, Some(options())),
         )
-        .await;
-        let error = match answer {
+        .await
+        {
             Ok(sandbox) => return Created::Sandbox(Box::new(sandbox)),
             Err(e) => e,
         };
@@ -164,61 +164,6 @@ pub(crate) async fn create(
         tokio::time::sleep(wait).await;
         backoff.grow();
     }
-}
-
-/// Whether the API says on-demand capacity could hold a spot sandbox that
-/// found none, on the sandbox or one of its failed instances.
-fn on_demand_available(sandbox: &Sandbox) -> Option<bool> {
-    sandbox.on_demand_available.or_else(|| {
-        sandbox
-            .instances
-            .iter()
-            .flatten()
-            .find_map(|i| i.on_demand_available)
-    })
-}
-
-/// A spot sandbox's No capacity failure: there is no fallback to on-demand,
-/// so the line says whether running it again without `--spot` would start.
-fn spot_capacity(a: &Answer, failure: Failure) -> Failure {
-    if a.sandbox.spot.is_none() {
-        return failure;
-    }
-    // A capacity failure can settle between polls. Readiness reports the
-    // sandbox's terminal state first, before inspecting its instances.
-    let settled_no_capacity = matches!(
-        a.sandbox.status,
-        SandboxStatus::Stopping | SandboxStatus::Ended
-    ) && a.sandbox.end_reason == Some(SandboxEndReason::InstanceFailed)
-        && a.sandbox.instances.iter().flatten().any(|instance| {
-            instance.status == SandboxInstanceStatus::Failed
-                && instance.failure_reason == Some(SandboxFailureReason::NoCapacity)
-        });
-    if failure.class != Class::NoCapacity && !settled_no_capacity {
-        return failure;
-    }
-    let gpu = escape_controls(a.sandbox.gpu.as_deref().unwrap_or("GPU"));
-    let next = match on_demand_available(&a.sandbox) {
-        Some(true) => format!(
-            "On-demand `{gpu}` is free: create it again without `--spot`, at the on-demand price."
-        ),
-        Some(false) => format!(
-            "No on-demand capacity is reported free either. Run `{}`.",
-            super::render::GPUS_COMMAND
-        ),
-        None => format!(
-            "A spot sandbox is never moved to on-demand: run `{}`, or create it again without `--spot`.",
-            super::render::GPUS_COMMAND
-        ),
-    };
-    if failure.class != Class::NoCapacity {
-        return failure.then(next);
-    }
-    Failure::new(
-        Class::NoCapacity,
-        format!("No spot `{gpu}` is free right now. {next}"),
-    )
-    .with_trace(failure.trace_id)
 }
 
 /// The next step when a create may have made a sandbox it never confirmed.
@@ -320,10 +265,9 @@ pub(crate) fn readiness(s: &Sandbox, waiter: Waiter) -> Readiness {
         }
         SandboxStatus::Stopping | SandboxStatus::Ended => {
             let reason = stop_reason(s).unwrap_or_else(|| "no reason given".to_string());
-            let preempted = super::render::preempted_note(s, waiter.replica().unwrap_or(0));
             return Readiness::Failed(Failure::new(
                 Class::NotReady,
-                format!("`{name}` stopped before it was ready: {reason}.{preempted}"),
+                format!("`{name}` stopped before it was ready: {reason}."),
             ));
         }
         SandboxStatus::Active => {}
@@ -359,19 +303,13 @@ pub(crate) fn readiness(s: &Sandbox, waiter: Waiter) -> Readiness {
             Some(SandboxFailureReason::QuotaExceeded) => Class::Limit,
             _ => Class::NotReady,
         };
-        let preempted = reason.is_some_and(super::render::preempted);
         let reason = reason.map_or("no reason given".to_string(), |r| r.to_string());
-        let line = format!(
-            "Replica {} of `{name}` failed to start: {reason}.",
-            failed.replica
-        );
         return Readiness::Failed(Failure::new(
             class,
-            if preempted {
-                format!("{line} {}", super::render::PREEMPTED)
-            } else {
-                line
-            },
+            format!(
+                "Replica {} of `{name}` failed to start: {reason}.",
+                failed.replica
+            ),
         ));
     }
     // Replica 0 first, whose output a plain `logs` reads.
@@ -408,17 +346,8 @@ fn stopped_line(s: &Sandbox, stopped: &SandboxInstance) -> String {
         .as_ref()
         .map(|f| format!(" ({f})"))
         .unwrap_or_default();
-    let preempted = if stopped
-        .failure_reason
-        .as_ref()
-        .is_some_and(super::render::preempted)
-    {
-        format!(" {}", super::render::PREEMPTED)
-    } else {
-        String::new()
-    };
     escape_controls(&format!(
-        "{whose} stopped before it was ready{reason}.{preempted} {step}"
+        "{whose} stopped before it was ready{reason}. {step}"
     ))
 }
 
@@ -603,7 +532,7 @@ async fn wait_until(
                     }
                     Readiness::Failed(failure) => {
                         return Err(WaitFailed {
-                            failure: spot_capacity(&answer, failure),
+                            failure,
                             last: Some(Box::new(answer.sandbox)),
                         })
                     }
@@ -1093,7 +1022,7 @@ mod tests {
     }
 
     #[test]
-    fn a_preempted_instance_says_what_that_means() {
+    fn a_preempted_instance_preserves_the_api_reason() {
         let s = sandbox("active", instance("failed", Some("preempted")), None);
         let Readiness::Failed(f) = readiness(&s, Waiter::Stops) else {
             panic!("a preempted instance is a failure");
@@ -1101,8 +1030,7 @@ mod tests {
         assert_eq!(f.class, Class::NotReady);
         assert_eq!(
             f.message,
-            "Replica 0 of `train` failed to start: preempted. Hedra reclaimed its GPU, \
-             and the charge stopped then; its disk is gone."
+            "Replica 0 of `train` failed to start: preempted."
         );
         // Another reason reads as it did.
         let s = sandbox("active", instance("failed", Some("start_failed")), None);
@@ -1122,170 +1050,31 @@ mod tests {
         let Readiness::Failed(f) = readiness(&s, Waiter::Stops) else {
             panic!("an ended sandbox is a failure");
         };
-        assert_eq!(
-            f.message,
-            "`train` stopped before it was ready: preempted. Hedra reclaimed its GPU, \
-             and the charge stopped then; its disk is gone."
-        );
-    }
-
-    /// A no-capacity answer with `spot` set to `spot`, or without the key
-    /// when `spot` is None.
-    fn answered(spot: Option<serde_json::Value>, extra: serde_json::Value) -> Answer {
-        let mut raw = serde_json::to_value(sandbox(
-            "active",
-            instance("failed", Some("no_capacity")),
-            None,
-        ))
-        .unwrap();
-        match spot {
-            Some(spot) => raw["spot"] = spot,
-            None => {
-                raw.as_object_mut().unwrap().remove("spot");
-            }
-        }
-        if let Some(extra) = extra.as_object() {
-            for (key, value) in extra {
-                raw[key] = value.clone();
-            }
-        }
-        Answer {
-            sandbox: serde_json::from_value(raw.clone()).unwrap(),
-            raw,
-        }
-    }
-
-    fn no_capacity(a: &Answer) -> Failure {
-        let Readiness::Failed(f) = readiness(&a.sandbox, Waiter::Stops) else {
-            panic!("no capacity is a failure");
-        };
-        spot_capacity(a, f)
+        assert_eq!(f.message, "`train` stopped before it was ready: preempted.");
     }
 
     #[test]
-    fn a_spot_sandbox_with_no_capacity_says_whether_on_demand_has_room() {
-        let free = no_capacity(&answered(
-            Some(json!({})),
-            json!({"on_demand_available": true}),
-        ));
-        assert_eq!(free.class, Class::NoCapacity);
-        assert_eq!(
-            free.message,
-            "No spot `h100:1` is free right now. On-demand `h100:1` is free: create it again \
-             without `--spot`, at the on-demand price."
-        );
-        let full = no_capacity(&answered(
-            Some(json!({})),
-            json!({"on_demand_available": false}),
-        ));
-        assert_eq!(
-            full.message,
-            "No spot `h100:1` is free right now. No on-demand capacity is reported free \
-             either. Run `hedra-cli sandbox gpus`."
-        );
-        // An API that does not say: no promise either way.
-        let unsaid = no_capacity(&answered(Some(json!({})), json!({})));
-        assert_eq!(
-            unsaid.message,
-            "No spot `h100:1` is free right now. A spot sandbox is never moved to on-demand: \
-             run `hedra-cli sandbox gpus`, or create it again without `--spot`."
-        );
-        // On the failed instance, as the API can also report it.
-        let mut on_instance = answered(Some(json!({})), json!({}));
-        on_instance.sandbox.instances.as_mut().unwrap()[0].on_demand_available = Some(true);
-        assert!(no_capacity(&on_instance)
-            .message
-            .contains("On-demand `h100:1` is free"));
-    }
-
-    #[test]
-    fn settled_spot_capacity_failures_keep_the_stop_message_and_add_retry_guidance() {
-        for status in ["stopping", "ended"] {
-            for (available, hint) in [
-                (json!(true), "On-demand `h100:1` is free"),
-                (
-                    json!(false),
-                    "No on-demand capacity is reported free either",
-                ),
-                (
-                    serde_json::Value::Null,
-                    "A spot sandbox is never moved to on-demand",
-                ),
-            ] {
-                for on_instance in [false, true] {
-                    let mut a = answered(
-                        Some(json!({})),
-                        json!({
-                            "status": status, "end_reason": "instance_failed",
-                        }),
-                    );
-                    if on_instance {
-                        a.raw["instances"][0]["on_demand_available"] = available.clone();
-                    } else {
-                        a.raw["on_demand_available"] = available.clone();
-                    }
-                    a.sandbox = serde_json::from_value(a.raw.clone()).unwrap();
-                    let Readiness::Failed(f) = readiness(&a.sandbox, Waiter::Stops) else {
-                        panic!("a settled sandbox is not ready");
-                    };
-                    let original = f.message.clone();
-                    let f = spot_capacity(&a, f.with_trace(Some("trace-settled".into())));
-                    assert_eq!(f.class, Class::NotReady);
-                    assert!(f.message.starts_with(&original), "{}", f.message);
-                    assert!(f.message.contains(hint), "{}", f.message);
-                    assert_eq!(f.trace_id.as_deref(), Some("trace-settled"));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn settled_non_capacity_failures_do_not_get_spot_retry_guidance() {
-        for status in ["stopping", "ended"] {
-            for (spot, end_reason, reason) in [
-                (json!(null), "instance_failed", "no_capacity"),
-                (json!({}), "instance_failed", "start_failed"),
-                (json!({}), "preempted", "no_capacity"),
-                (json!({}), "caller_stopped", "no_capacity"),
-            ] {
-                let mut a = answered(
-                    Some(spot),
-                    json!({
-                        "status": status, "end_reason": end_reason,
-                        "on_demand_available": true,
-                    }),
-                );
-                a.raw["instances"][0]["failure_reason"] = json!(reason);
-                a.sandbox = serde_json::from_value(a.raw.clone()).unwrap();
-                let Readiness::Failed(f) = readiness(&a.sandbox, Waiter::Stops) else {
-                    panic!("a settled sandbox is not ready");
-                };
-                let original = f.message.clone();
-                let f = spot_capacity(&a, f);
-                assert_eq!(f.class, Class::NotReady);
-                assert_eq!(f.message, original);
-            }
-        }
-    }
-
-    #[test]
-    fn an_on_demand_sandbox_with_no_capacity_reads_as_before() {
-        // `spot: null`, and no `spot` key, as an API from before the field.
-        for spot in [Some(serde_json::Value::Null), None] {
-            let f = no_capacity(&answered(spot, json!({"on_demand_available": true})));
-            assert_eq!(
-                f.message,
-                "No `h100:1` is free right now. Run `hedra-cli sandbox gpus`."
+    fn spot_capacity_hints_do_not_change_readiness_errors() {
+        for status in ["active", "stopping", "ended"] {
+            let mut s = sandbox(
+                status,
+                instance("failed", Some("no_capacity")),
+                (status != "active").then_some("instance_failed"),
             );
+            let Readiness::Failed(expected) = readiness(&s, Waiter::Stops) else {
+                panic!("capacity failure is not ready");
+            };
+            s.spot = Some(Default::default());
+            for available in [Some(true), Some(false), None] {
+                s.on_demand_available = available;
+                s.instances.as_mut().unwrap()[0].on_demand_available = available;
+                let Readiness::Failed(actual) = readiness(&s, Waiter::Stops) else {
+                    panic!("spot capacity failure is not ready");
+                };
+                assert_eq!(actual.class, expected.class);
+                assert_eq!(actual.message, expected.message);
+            }
         }
-        // Another failure of a spot sandbox is left alone.
-        let mut a = answered(Some(json!({})), json!({}));
-        a.raw["instances"][0]["failure_reason"] = json!("start_failed");
-        a.sandbox = serde_json::from_value(a.raw.clone()).unwrap();
-        assert_eq!(
-            no_capacity(&a).message,
-            "Replica 0 of `train` failed to start: start_failed."
-        );
     }
 
     mod against_a_mock {
