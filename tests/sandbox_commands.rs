@@ -640,6 +640,25 @@ fn create_sends_replicas_from_its_flag_and_from_json() {
     assert_eq!(body["replicas"], 3);
 }
 
+#[test]
+fn create_sends_spot_as_an_object_from_its_flag_and_json() {
+    let body = create(&["--spot", "{}"]).body();
+    assert_eq!(body["spot"], json!({}));
+    let body = run(
+        &[
+            "sandbox",
+            "create",
+            "--json",
+            r#"{"name":"nightly","image":"i","gpu":"h100:1","spot":{}}"#,
+            "--format",
+            "json",
+        ],
+        vec![ResponseTemplate::new(201).set_body_json(created_sandbox())],
+    )
+    .body();
+    assert_eq!(body["spot"], json!({}));
+}
+
 fn idempotency_key(request: &Request) -> Option<String> {
     request
         .headers

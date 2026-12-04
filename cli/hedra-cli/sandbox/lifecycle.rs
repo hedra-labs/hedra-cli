@@ -94,22 +94,9 @@ pub(crate) fn idempotency_key() -> String {
 /// timeout, a 408 or any 5xx, a 409 `ALREADY_IN_PROGRESS` and, for 60 s of
 /// waiting in all, a 429. Never a 402, since a retry after one is a new create
 /// that runs the wallet's top-off again.
-#[cfg(test)]
 pub(crate) async fn create(
     api: &Api,
     body: &CreateSandboxRequest,
-    key: &str,
-    timing: &Timing,
-) -> Created {
-    create_as(api, body, false, key, timing).await
-}
-
-/// [`create`], with `spot: {}` in the request when `spot` is set: a sandbox
-/// on capacity Hedra can reclaim, at the spot price.
-pub(crate) async fn create_as(
-    api: &Api,
-    body: &CreateSandboxRequest,
-    spot: bool,
     key: &str,
     timing: &Timing,
 ) -> Created {
@@ -133,15 +120,11 @@ pub(crate) async fn create_as(
     };
     let mut backoff = ROUTE_BACKOFF;
     loop {
-        let answer = if spot {
-            attempt(timing.create_attempt, create_spot(api, body, options())).await
-        } else {
-            attempt(
-                timing.create_attempt,
-                api.quiet.create(body, Some(options())),
-            )
-            .await
-        };
+        let answer = attempt(
+            timing.create_attempt,
+            api.quiet.create(body, Some(options())),
+        )
+        .await;
         let error = match answer {
             Ok(sandbox) => return Created::Sandbox(Box::new(sandbox)),
             Err(e) => e,
@@ -183,54 +166,26 @@ pub(crate) async fn create_as(
     }
 }
 
-/// One `POST /sandboxes` with `spot: {}` beside `body`'s fields, as the
-/// generated `create` sends it but for that field, which this build's
-/// request type does not carry. `spot` is an object and never a boolean: the
-/// route takes its options there later. An API from before the field refuses
-/// it as one it does not know, and creates nothing.
-async fn create_spot(
-    api: &Api,
-    body: &CreateSandboxRequest,
-    options: RequestOptions,
-) -> Result<Sandbox, hedra_cli_sdk::ApiError> {
-    let mut request = serde_json::to_value(body).map_err(hedra_cli_sdk::ApiError::Serialization)?;
-    if let Some(fields) = request.as_object_mut() {
-        fields.insert("spot".to_string(), serde_json::json!({}));
-    }
-    api.quiet
-        .http_client
-        .execute_request(
-            reqwest::Method::POST,
-            "sandboxes",
-            Some(request),
-            None,
-            Some(options),
-        )
-        .await
-}
-
-/// Whether a sandbox, as the API answered it, is a spot one: `spot` is an
-/// object, null or absent otherwise.
-fn is_spot(raw: &serde_json::Value) -> bool {
-    raw.get("spot").is_some_and(serde_json::Value::is_object)
-}
-
 /// Whether the API says on-demand capacity could hold a spot sandbox that
-/// found none: `on_demand_available`, on the sandbox or on a failed
-/// instance. None when the answer does not say.
-fn on_demand_available(raw: &serde_json::Value) -> Option<bool> {
-    let at = |v: &serde_json::Value| v.get("on_demand_available").and_then(|a| a.as_bool());
-    at(raw).or_else(|| raw.get("instances")?.as_array()?.iter().find_map(at))
+/// found none, on the sandbox or one of its failed instances.
+fn on_demand_available(sandbox: &Sandbox) -> Option<bool> {
+    sandbox.on_demand_available.or_else(|| {
+        sandbox
+            .instances
+            .iter()
+            .flatten()
+            .find_map(|i| i.on_demand_available)
+    })
 }
 
 /// A spot sandbox's No capacity failure: there is no fallback to on-demand,
 /// so the line says whether running it again without `--spot` would start.
 fn spot_capacity(a: &Answer, failure: Failure) -> Failure {
-    if failure.class != Class::NoCapacity || !is_spot(&a.raw) {
+    if failure.class != Class::NoCapacity || a.sandbox.spot.is_none() {
         return failure;
     }
     let gpu = escape_controls(a.sandbox.gpu.as_deref().unwrap_or("GPU"));
-    let next = match on_demand_available(&a.raw) {
+    let next = match on_demand_available(&a.sandbox) {
         Some(true) => format!(
             "On-demand `{gpu}` is free: create it again without `--spot`, at the on-demand price."
         ),
@@ -1219,9 +1174,9 @@ mod tests {
             "No spot `h100:1` is free right now. A spot sandbox is never moved to on-demand: \
              run `hedra-cli sandbox gpus`, or create it again without `--spot`."
         );
-        // On the failed instance, where a later API may put it.
+        // On the failed instance, as the API can also report it.
         let mut on_instance = answered(Some(json!({})), json!({}));
-        on_instance.raw["instances"][0]["on_demand_available"] = json!(true);
+        on_instance.sandbox.instances.as_mut().unwrap()[0].on_demand_available = Some(true);
         assert!(no_capacity(&on_instance)
             .message
             .contains("On-demand `h100:1` is free"));
@@ -1279,6 +1234,13 @@ mod tests {
             serde_json::from_value(json!({"name": "train", "image": "i", "gpu": "h100:1"})).unwrap()
         }
 
+        fn spot_body() -> CreateSandboxRequest {
+            CreateSandboxRequest {
+                spot: Some(Default::default()),
+                ..body()
+            }
+        }
+
         fn row(status: &str, instance: &str) -> serde_json::Value {
             serde_json::to_value(sandbox(status, instance_json(instance), None)).unwrap()
         }
@@ -1310,7 +1272,7 @@ mod tests {
                 .mount(&server)
                 .await;
             let api = Api::for_tests(&server.uri());
-            let outcome = create_as(&api, &body(), true, "key-1", &short()).await;
+            let outcome = create(&api, &spot_body(), "key-1", &short()).await;
             assert!(matches!(outcome, Created::Sandbox(s) if s.name == "train"));
             let sent = posts(&server).await;
             assert_eq!(sent.len(), 1);
@@ -1347,8 +1309,7 @@ mod tests {
                 .mount(&server)
                 .await;
             let api = Api::for_tests(&server.uri());
-            let Created::Refused(f) = create_as(&api, &body(), true, "key-1", &short()).await
-            else {
+            let Created::Refused(f) = create(&api, &spot_body(), "key-1", &short()).await else {
                 panic!("a 400 is a refusal");
             };
             assert_eq!(
@@ -1368,7 +1329,7 @@ mod tests {
                 .mount(&server)
                 .await;
             let api = Api::for_tests(&server.uri());
-            let outcome = create_as(&api, &body(), false, "key-1", &short()).await;
+            let outcome = create(&api, &body(), "key-1", &short()).await;
             assert!(matches!(outcome, Created::Sandbox(_)));
             let sent = posts(&server).await;
             let request: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
@@ -1389,8 +1350,7 @@ mod tests {
                 .mount(&server)
                 .await;
             let api = Api::for_tests(&server.uri());
-            let Created::Refused(f) = create_as(&api, &body(), true, "key-1", &short()).await
-            else {
+            let Created::Refused(f) = create(&api, &spot_body(), "key-1", &short()).await else {
                 panic!("a 400 is a refusal");
             };
             assert_eq!(f.class, Class::Rejected);

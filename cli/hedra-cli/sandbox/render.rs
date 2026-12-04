@@ -36,11 +36,9 @@ pub(crate) fn stop_reason(s: &Sandbox) -> Option<String> {
 pub(crate) const PREEMPTED: &str =
     "Hedra reclaimed its GPU, and the charge stopped then; its disk is gone.";
 
-/// Whether an instance failed because its provider took its spot GPU back.
-/// Read from the reason's text, so it holds for a build whose generated
-/// reasons do not name `preempted` yet and for one whose do.
+/// Whether Hedra reclaimed this spot instance's GPU.
 pub(crate) fn preempted(reason: &hedra_cli_sdk::api::SandboxFailureReason) -> bool {
-    reason.to_string() == "preempted"
+    matches!(reason, hedra_cli_sdk::api::SandboxFailureReason::Preempted)
 }
 
 /// [`PREEMPTED`] with a leading space when the sandbox ended `preempted`,
@@ -50,7 +48,7 @@ pub(crate) fn preempted_note(s: &Sandbox, replica: i64) -> String {
     let ended_preempted = s
         .end_reason
         .as_ref()
-        .is_some_and(|r| r.to_string() == "preempted");
+        .is_some_and(|r| matches!(r, hedra_cli_sdk::api::SandboxEndReason::Preempted));
     let instances = || s.instances.iter().flatten();
     let own = instances()
         .find(|i| i.replica == replica)

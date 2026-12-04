@@ -82,6 +82,7 @@ fn request(shell: &GpuShell, name: &str) -> CreateSandboxRequest {
         name: name.to_string(),
         image: shell.image.clone(),
         gpu: shell.gpu.clone(),
+        spot: shell.spot.then(Default::default),
         replicas: shell.replicas,
         idle: Some(true),
         stop_after_inactive_seconds: Some(IDLE_TTL_SECONDS),
@@ -207,7 +208,7 @@ async fn create(
         let key = lifecycle::idempotency_key();
         let body = request(shell, &name);
         note(format_args!("Creating `{name}`."));
-        let created = lifecycle::create_as(api, &body, shell.spot, &key, timing);
+        let created = lifecycle::create(api, &body, &key, timing);
         tokio::pin!(created);
         let abandon = |class| {
             Failure::new(

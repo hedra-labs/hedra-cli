@@ -783,15 +783,10 @@ async fn warnings_before_create(
         .parse::<i64>()
         .unwrap_or(1)
         .saturating_mul(replicas.max(1));
-    // The list as it came: this build's typed row does not carry `spot`.
-    let list = api.client.http_client.execute_request::<serde_json::Value>(
-        reqwest::Method::GET,
-        "sandboxes/gpus",
-        None,
-        None,
-        None,
+    let (gpus, quota) = tokio::join!(
+        attempt(read, api.client.gpus(None)),
+        attempt(read, api.client.quota(None)),
     );
-    let (gpus, quota) = tokio::join!(attempt(read, list), attempt(read, api.client.quota(None)),);
     let mut lines = Vec::new();
     if let Ok(gpus) = gpus {
         lines.extend(capacity_warning(&gpus, model, spot));
@@ -815,26 +810,25 @@ async fn warnings_before_create(
 /// What the GPU list says of `model` before a create: that none is free, on
 /// demand or, for a spot create, spot, whose entry is the row's `spot`; and
 /// for a spot create, that the list offers the model no spot entry at all.
-fn capacity_warning(gpus: &serde_json::Value, model: &str, spot: bool) -> Option<String> {
-    let row = gpus
-        .get("data")?
-        .as_array()?
-        .iter()
-        .find(|g| g.get("gpu_model").and_then(serde_json::Value::as_str) == Some(model))?;
-    let free = |entry: &serde_json::Value| entry.get("available").and_then(|a| a.as_bool());
+fn capacity_warning(
+    gpus: &hedra_cli_sdk::api::SandboxGpuListResponse,
+    model: &str,
+    spot: bool,
+) -> Option<String> {
+    let row = gpus.data.iter().find(|g| g.gpu_model == model)?;
     if !spot {
-        return (free(row) == Some(false)).then(|| {
+        return (row.available == Some(false)).then(|| {
             format!(
                 "No {model} is free right now, so the sandbox may wait up to 15 minutes for one."
             )
         });
     }
-    match row.get("spot").filter(|s| s.is_object()) {
+    match &row.spot {
         None => Some(format!(
             "`{}` lists no spot price for {model}, so the create may be refused.",
             render::GPUS_COMMAND
         )),
-        Some(entry) if free(entry) == Some(false) => Some(format!(
+        Some(entry) if entry.available == Some(false) => Some(format!(
             "No spot {model} is free right now, so the sandbox may wait for one, or fail with \
              no capacity."
         )),
@@ -1022,8 +1016,11 @@ mod tests {
     #[test]
     fn the_capacity_warning_reads_the_entry_the_create_asks_for() {
         let list = |spot: serde_json::Value| {
-            serde_json::json!({"data": [{"gpu_model": "b300", "usd_per_gpu_hour": 8.25,
-                                         "available": false, "spot": spot}]})
+            serde_json::from_value(
+                serde_json::json!({"data": [{"gpu_model": "b300", "usd_per_gpu_hour": null,
+                                         "available": false, "spot": spot}]}),
+            )
+            .unwrap()
         };
         let entry = |available: serde_json::Value| serde_json::json!({"usd_per_gpu_hour": 4.125, "available": available});
         // On demand: the row's own `available`, whatever spot says.
@@ -1043,7 +1040,10 @@ mod tests {
         // No spot entry, null or from an API without the field.
         for gpus in [
             list(serde_json::Value::Null),
-            serde_json::json!({"data": [{"gpu_model": "b300", "available": true}]}),
+            serde_json::from_value(
+                serde_json::json!({"data": [{"gpu_model": "b300", "available": true}]}),
+            )
+            .unwrap(),
         ] {
             let line = capacity_warning(&gpus, "b300", true).unwrap();
             assert!(line.contains("lists no spot price for b300"), "{line}");
