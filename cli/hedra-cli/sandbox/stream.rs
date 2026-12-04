@@ -1769,9 +1769,7 @@ mod tests {
     const TAKEN_BACK: &str =
         "Hedra reclaimed its GPU, and the charge stopped then; its disk is gone.";
 
-    /// `preempted` is a reason this build's generated type does not name,
-    /// so it arrives as an unknown one; each line that prints it says what
-    /// it means.
+    /// Each line that prints `preempted` explains what it means.
     #[test]
     fn a_preempted_instance_is_explained_wherever_it_is_named() {
         let ran = active_with(replica("failed", Some("preempted"), true));
