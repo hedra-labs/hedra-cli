@@ -46,6 +46,9 @@ pub struct CreateSandboxRequest {
     /// Where every instance may connect: `{"mode": "all"}`, the default, or another `mode`, or the hosts and IP ranges listed. Beyond what the sandbox needs to run, no form reaches a private, loopback or link-local address. Without `gpu`, only `{"mode": "all"}`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub egress: Option<SandboxEgress>,
+    /// Run on spot capacity, at the GPU model's spot price: send `{}`. Hedra can reclaim a spot GPU at any moment, which ends the instance on it, and its disk with it; the charge ends at that moment. A spot sandbox is placed on spot capacity only and never starts at the on-demand price. While no spot GPU is free it waits, `starting`, while a spot machine is launched for it, for up to the pool's scheduling limit (15 minutes unless the pool sets another), and fails `no_capacity` when that limit passes or as soon as no machine that could hold it can be launched. `GET /sandboxes/gpus` lists the GPU models offered as spot, as each one's `spot`. Leave it out for on-demand capacity. A spot sandbox is always `lease`, paid from the API wallet, even where your workspace's capacity reservation covers its GPU model. Spot is not yet available to every workspace; where it is not, a create with `spot` is refused on `spot`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot: Option<SandboxSpot>,
 }
 
 impl CreateSandboxRequest {
@@ -71,6 +74,7 @@ pub struct CreateSandboxRequestBuilder {
     ports: Option<Vec<SandboxPort>>,
     secrets: Option<Vec<String>>,
     egress: Option<SandboxEgress>,
+    spot: Option<SandboxSpot>,
 }
 
 impl CreateSandboxRequestBuilder {
@@ -144,6 +148,11 @@ impl CreateSandboxRequestBuilder {
         self
     }
 
+    pub fn spot(mut self, value: SandboxSpot) -> Self {
+        self.spot = Some(value);
+        self
+    }
+
     /// Consumes the builder and constructs a [`CreateSandboxRequest`].
     /// This method will fail if any of the following fields are not set:
     /// - [`name`](CreateSandboxRequestBuilder::name)
@@ -164,6 +173,7 @@ impl CreateSandboxRequestBuilder {
             ports: self.ports,
             secrets: self.secrets,
             egress: self.egress,
+            spot: self.spot,
         })
     }
 }

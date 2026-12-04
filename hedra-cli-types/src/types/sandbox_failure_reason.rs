@@ -4,7 +4,9 @@ use super::*;
 
 /// The instance failures v3 publishes; `platform_error` means the platform lost
 /// the instance or could not stage it, so creating the sandbox again may succeed,
-/// and `other` covers reasons hedra-compute adds later.
+/// `preempted` means Hedra reclaimed a spot sandbox's GPU, which is
+/// expected on spot and so is not a platform error, and `other` covers reasons
+/// hedra-compute adds later.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SandboxFailureReason {
@@ -16,6 +18,7 @@ pub enum SandboxFailureReason {
     OomKilled,
     GpuError,
     PlatformError,
+    Preempted,
     Other,
     /// This variant is used for forward compatibility.
     /// If the server sends a value not recognized by the current SDK version,
@@ -33,6 +36,7 @@ impl Serialize for SandboxFailureReason {
             Self::OomKilled => serializer.serialize_str("oom_killed"),
             Self::GpuError => serializer.serialize_str("gpu_error"),
             Self::PlatformError => serializer.serialize_str("platform_error"),
+            Self::Preempted => serializer.serialize_str("preempted"),
             Self::Other => serializer.serialize_str("other"),
             Self::__Unknown(val) => serializer.serialize_str(val),
         }
@@ -51,6 +55,7 @@ impl<'de> Deserialize<'de> for SandboxFailureReason {
             "oom_killed" => Ok(Self::OomKilled),
             "gpu_error" => Ok(Self::GpuError),
             "platform_error" => Ok(Self::PlatformError),
+            "preempted" => Ok(Self::Preempted),
             "other" => Ok(Self::Other),
             _ => Ok(Self::__Unknown(value)),
         }
@@ -68,6 +73,7 @@ impl fmt::Display for SandboxFailureReason {
             Self::OomKilled => write!(f, "oom_killed"),
             Self::GpuError => write!(f, "gpu_error"),
             Self::PlatformError => write!(f, "platform_error"),
+            Self::Preempted => write!(f, "preempted"),
             Self::Other => write!(f, "other"),
             Self::__Unknown(val) => write!(f, "{}", val),
         }
