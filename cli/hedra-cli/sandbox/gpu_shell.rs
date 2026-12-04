@@ -42,7 +42,14 @@ pub(crate) struct GpuShell {
     pub(crate) replicas: Option<i64>,
     /// `--replica`: the one the shell opens in, below `replicas`.
     pub(crate) replica: i64,
+    /// `--spot`: on capacity Hedra can reclaim, at the spot price.
+    pub(crate) spot: bool,
 }
+
+/// What `--spot` means, said before the create is sent.
+const SPOT_NOTE: &str =
+    "Spot: Hedra can reclaim the GPU of any instance at any time. That instance's \
+    disk is lost; other replicas can keep running. There is no fallback to on-demand.";
 
 static CREATED: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 
@@ -76,6 +83,7 @@ fn request(shell: &GpuShell, name: &str) -> CreateSandboxRequest {
         name: name.to_string(),
         image: shell.image.clone(),
         gpu: shell.gpu.clone(),
+        spot: shell.spot.then(Default::default),
         replicas: shell.replicas,
         idle: Some(true),
         stop_after_inactive_seconds: Some(IDLE_TTL_SECONDS),
@@ -116,12 +124,16 @@ pub(crate) async fn run(
             api,
             shell.gpu.as_deref(),
             shell.replicas.unwrap_or(1),
+            shell.spot,
             super::PRE_CREATE_READ,
         ) => lines,
         sig = signals.next() => return sig.class().code(),
     };
     for line in warnings {
         note(line);
+    }
+    if shell.spot {
+        note(SPOT_NOTE);
     }
 
     let started = Instant::now();
@@ -641,6 +653,7 @@ mod tests {
             term: None,
             replicas: None,
             replica: 0,
+            spot: false,
         };
         let timing = Timing {
             create_loop: Duration::from_secs(20),
@@ -685,6 +698,7 @@ mod tests {
             term: None,
             replicas: None,
             replica: 0,
+            spot: false,
         };
         let started = std::time::Instant::now();
         let created = tokio::time::timeout(
@@ -721,6 +735,7 @@ mod tests {
             term: None,
             replicas: None,
             replica: 0,
+            spot: false,
         };
         // Signals pop from the end: SIGTERM, then two Ctrl-Cs.
         for signals in [
@@ -862,6 +877,7 @@ mod tests {
                 term: None,
                 replicas: None,
                 replica: 0,
+                spot: false,
             },
             "shell-abcdef",
         );
@@ -881,6 +897,7 @@ mod tests {
         let r = request(
             &GpuShell {
                 gpu: None,
+                spot: false,
                 image: "i".into(),
                 ttl_seconds: DEFAULT_MAX_DURATION,
                 term: None,
@@ -906,6 +923,7 @@ mod tests {
                 term: None,
                 replicas: Some(3),
                 replica: 2,
+                spot: false,
             },
             "shell-abcdef",
         );

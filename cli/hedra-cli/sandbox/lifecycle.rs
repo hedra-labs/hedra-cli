@@ -1021,6 +1021,62 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_preempted_instance_preserves_the_api_reason() {
+        let s = sandbox("active", instance("failed", Some("preempted")), None);
+        let Readiness::Failed(f) = readiness(&s, Waiter::Stops) else {
+            panic!("a preempted instance is a failure");
+        };
+        assert_eq!(f.class, Class::NotReady);
+        assert_eq!(
+            f.message,
+            "Replica 0 of `train` failed to start: preempted."
+        );
+        // Another reason reads as it did.
+        let s = sandbox("active", instance("failed", Some("start_failed")), None);
+        let Readiness::Failed(f) = readiness(&s, Waiter::Stops) else {
+            panic!("a failed instance is a failure");
+        };
+        assert_eq!(
+            f.message,
+            "Replica 0 of `train` failed to start: start_failed."
+        );
+        // A sandbox that ended `preempted` during the wait.
+        let s = sandbox(
+            "ended",
+            instance("failed", Some("preempted")),
+            Some("preempted"),
+        );
+        let Readiness::Failed(f) = readiness(&s, Waiter::Stops) else {
+            panic!("an ended sandbox is a failure");
+        };
+        assert_eq!(f.message, "`train` stopped before it was ready: preempted.");
+    }
+
+    #[test]
+    fn spot_capacity_hints_do_not_change_readiness_errors() {
+        for status in ["active", "stopping", "ended"] {
+            let mut s = sandbox(
+                status,
+                instance("failed", Some("no_capacity")),
+                (status != "active").then_some("instance_failed"),
+            );
+            let Readiness::Failed(expected) = readiness(&s, Waiter::Stops) else {
+                panic!("capacity failure is not ready");
+            };
+            s.spot = Some(Default::default());
+            for available in [Some(true), Some(false), None] {
+                s.on_demand_available = available;
+                s.instances.as_mut().unwrap()[0].on_demand_available = available;
+                let Readiness::Failed(actual) = readiness(&s, Waiter::Stops) else {
+                    panic!("spot capacity failure is not ready");
+                };
+                assert_eq!(actual.class, expected.class);
+                assert_eq!(actual.message, expected.message);
+            }
+        }
+    }
+
     mod against_a_mock {
         use super::*;
         use wiremock::matchers::{method, path};
@@ -1053,6 +1109,13 @@ mod tests {
             serde_json::from_value(json!({"name": "train", "image": "i", "gpu": "h100:1"})).unwrap()
         }
 
+        fn spot_body() -> CreateSandboxRequest {
+            CreateSandboxRequest {
+                spot: Some(Default::default()),
+                ..body()
+            }
+        }
+
         fn row(status: &str, instance: &str) -> serde_json::Value {
             serde_json::to_value(sandbox(status, instance_json(instance), None)).unwrap()
         }
@@ -1069,6 +1132,105 @@ mod tests {
                 .into_iter()
                 .filter(|r| r.method.as_str() == "POST")
                 .collect()
+        }
+
+        /// `--spot` sends `spot: {}`, an object, beside the request's other
+        /// fields and under the same key, and a spot answer is the sandbox.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_spot_create_sends_spot_as_an_object() {
+            let server = MockServer::start().await;
+            let mut created = row("creating", "pending");
+            created["spot"] = json!({});
+            Mock::given(method("POST"))
+                .and(path("/sandboxes"))
+                .respond_with(ResponseTemplate::new(201).set_body_json(created))
+                .mount(&server)
+                .await;
+            let api = Api::for_tests(&server.uri());
+            let outcome = create(&api, &spot_body(), "key-1", &short()).await;
+            assert!(matches!(outcome, Created::Sandbox(s) if s.name == "train"));
+            let sent = posts(&server).await;
+            assert_eq!(sent.len(), 1);
+            let request: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+            assert_eq!(request["spot"], json!({}));
+            assert_eq!(request["name"], "train");
+            assert_eq!(request["gpu"], "h100:1");
+            assert_eq!(
+                sent[0]
+                    .headers
+                    .get("Idempotency-Key")
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+                "key-1"
+            );
+        }
+
+        /// An API from before `spot` refuses it as a field it does not
+        /// know: nothing is created, and the line says the API is the reason.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_spot_create_refused_as_unknown_says_the_api_does_not_take_it() {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/sandboxes"))
+                .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                    "error": {"code": "INVALID_ARGUMENT",
+                              "message": "spot: Extra inputs are not permitted",
+                              "param": "spot",
+                              "details": [{"field": "spot",
+                                           "message": "spot: Extra inputs are not permitted",
+                                           "reason": "unknown"}]},
+                })))
+                .mount(&server)
+                .await;
+            let api = Api::for_tests(&server.uri());
+            let Created::Refused(f) = create(&api, &spot_body(), "key-1", &short()).await else {
+                panic!("a 400 is a refusal");
+            };
+            assert_eq!(
+                f.message,
+                "This API does not take `--spot` yet. Leave it out to create the sandbox on demand."
+            );
+            assert_eq!(posts(&server).await.len(), 1);
+        }
+
+        /// Without `--spot` the request carries no `spot` at all.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn an_on_demand_create_sends_no_spot() {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/sandboxes"))
+                .respond_with(ResponseTemplate::new(201).set_body_json(row("creating", "pending")))
+                .mount(&server)
+                .await;
+            let api = Api::for_tests(&server.uri());
+            let outcome = create(&api, &body(), "key-1", &short()).await;
+            assert!(matches!(outcome, Created::Sandbox(_)));
+            let sent = posts(&server).await;
+            let request: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+            assert!(request.get("spot").is_none(), "{request}");
+        }
+
+        /// The route's refusal of `spot` creates nothing and is not retried.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_refused_spot_create_is_a_refusal() {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/sandboxes"))
+                .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                    "error": {"code": "INVALID_ARGUMENT", "message": "m", "param": "spot",
+                              "details": [{"field": "spot", "message": "m",
+                                           "reason": "unsupported_combination"}]},
+                })))
+                .mount(&server)
+                .await;
+            let api = Api::for_tests(&server.uri());
+            let Created::Refused(f) = create(&api, &spot_body(), "key-1", &short()).await else {
+                panic!("a 400 is a refusal");
+            };
+            assert_eq!(f.class, Class::Rejected);
+            assert_eq!(f.message, "m. Leave out `--spot` to create it on demand.");
+            assert_eq!(posts(&server).await.len(), 1);
         }
 
         #[tokio::test(flavor = "multi_thread")]

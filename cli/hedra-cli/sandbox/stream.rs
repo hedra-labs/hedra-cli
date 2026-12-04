@@ -1759,6 +1759,54 @@ mod tests {
     const CAPACITY: &str =
         "No `rtx4090:1` was free. Run `hedra-cli sandbox gpus`, then create another.";
 
+    /// Preemption is reported through the API reason without additional interpretation.
+    #[test]
+    fn a_preempted_instance_preserves_the_api_reason_wherever_it_is_named() {
+        let ran = active_with(replica("failed", Some("preempted"), true));
+        assert_eq!(
+            exited_line(&ran, "box", 0).unwrap(),
+            format!("`box`'s instance stopped (preempted). {OUTPUT}")
+        );
+        assert_eq!(
+            state_line(&ran, "box", 0),
+            format!("`box`'s instance stopped (preempted).")
+        );
+        assert_eq!(
+            instance_stopped(&ran, 0).unwrap(),
+            format!("The sandbox's instance stopped (preempted).")
+        );
+        // Preempted before it started: nothing to read, so create another.
+        let never = active_with(replica("failed", Some("preempted"), false));
+        assert_eq!(
+            exited_line(&never, "box", 0).unwrap(),
+            format!("`box`'s instance stopped (preempted). {ANOTHER}")
+        );
+        // A preempted sandbox ends `preempted`.
+        let mut ended = serde_json::to_value(&ran).unwrap();
+        ended["status"] = serde_json::json!("ended");
+        ended["end_reason"] = serde_json::json!("preempted");
+        let ended: hedra_cli_sdk::api::Sandbox = serde_json::from_value(ended).unwrap();
+        assert_eq!(
+            state_line(&ended, "box", 0),
+            format!("`box` is ended (preempted).")
+        );
+        // The end reason alone is enough, as an ended read may not list the
+        // instance's failure.
+        let mut bare = serde_json::to_value(&ended).unwrap();
+        bare["instances"][0]["failure_reason"] = serde_json::Value::Null;
+        let bare: hedra_cli_sdk::api::Sandbox = serde_json::from_value(bare).unwrap();
+        assert_eq!(
+            state_line(&bare, "box", 0),
+            format!("`box` is ended (preempted).")
+        );
+        // Another reason reads as it did.
+        let oom = active_with(replica("failed", Some("oom_killed"), true));
+        assert_eq!(
+            state_line(&oom, "box", 0),
+            "`box`'s instance stopped (oom_killed)."
+        );
+    }
+
     /// A sandbox with no GPU has a null `gpu`, so its capacity line names none.
     #[test]
     fn a_sandbox_with_no_gpu_that_found_no_capacity_names_no_gpu() {

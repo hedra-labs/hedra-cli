@@ -220,30 +220,50 @@ async fn gpu_shell_leaves_lifetime_range_validation_to_the_api() {
 
 #[tokio::test]
 async fn it_creates_an_idle_sandbox_and_stops_it_when_the_shell_exits() {
-    let broker = FakeBroker::start();
-    broker.push_exec(ExecScript::admit([Step::Start, Step::Exit(3)]));
-    let server = api(&broker, 0).await;
-    let run = Run::new(&server);
-    let out = on_pty(&run, |_| {});
-    assert_eq!(out.code, 3, "{}", out.stderr);
+    for spot in [false, true] {
+        let broker = FakeBroker::start();
+        broker.push_exec(ExecScript::admit([Step::Start, Step::Exit(3)]));
+        let server = api(&broker, 0).await;
+        let run = Run::new(&server);
+        let pty = Pty::open(24, 80);
+        let mut args = ARGS.to_vec();
+        args.push("2h");
+        if spot {
+            args.push("--spot");
+        }
+        let child = pty.spawn(&run.command(&args));
+        let out = child.finish(WAIT);
+        assert!(pty.cooked(), "the terminal was left raw");
+        assert_eq!(out.code, 3, "{}", out.stderr);
 
-    let sent = creates(&server).await;
-    assert_eq!(sent.len(), 1);
-    let body = &sent[0];
-    assert_eq!(body["idle"], true);
-    assert_eq!(body["stop_after_inactive_seconds"], 900);
-    assert_eq!(body["ttl_seconds"], 7200);
-    assert_eq!(body["gpu"], "h100:1");
-    assert_eq!(body["image"], "pytorch/pytorch");
-    assert!(body["name"].as_str().unwrap().starts_with("shell-"));
-    assert!(body["idempotency-key"]
-        .as_str()
-        .is_some_and(|k| !k.is_empty()));
-    assert_eq!(stops(&server).await, 1);
-    let start = broker.calls()[0].start.clone().unwrap();
-    assert!(start.tty);
-    assert_eq!(start.argv[0], "sh");
-    assert!(!out.stderr.contains("Connection lost"), "{}", out.stderr);
+        let sent = creates(&server).await;
+        assert_eq!(sent.len(), 1);
+        let body = &sent[0];
+        if spot {
+            assert_eq!(body["spot"], json!({}));
+            assert!(
+                out.stderr.contains("Hedra can reclaim the GPU"),
+                "{}",
+                out.stderr
+            );
+        } else {
+            assert!(body.get("spot").is_none(), "{body}");
+        }
+        assert_eq!(body["idle"], true);
+        assert_eq!(body["stop_after_inactive_seconds"], 900);
+        assert_eq!(body["ttl_seconds"], 7200);
+        assert_eq!(body["gpu"], "h100:1");
+        assert_eq!(body["image"], "pytorch/pytorch");
+        assert!(body["name"].as_str().unwrap().starts_with("shell-"));
+        assert!(body["idempotency-key"]
+            .as_str()
+            .is_some_and(|k| !k.is_empty()));
+        assert_eq!(stops(&server).await, 1);
+        let start = broker.calls()[0].start.clone().unwrap();
+        assert!(start.tty);
+        assert_eq!(start.argv[0], "sh");
+        assert!(!out.stderr.contains("Connection lost"), "{}", out.stderr);
+    }
 }
 
 /// Without `--gpu` the create names no GPU and no sizes, so the API's
