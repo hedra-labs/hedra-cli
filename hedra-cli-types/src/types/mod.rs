@@ -5,8 +5,8 @@
 //!
 //! ## Type Categories
 //!
-//! - **Request/Response Types**: 170 types for API operations
-//! - **Model Types**: 608 types for data representation
+//! - **Request/Response Types**: 171 types for API operations
+//! - **Model Types**: 614 types for data representation
 
 pub mod jobs_jobs_stream_response;
 pub mod webhooks_webhook_job_completed_payload_x_hedra_webhook_event;
@@ -76,6 +76,7 @@ pub mod sandbox_event_list_response;
 pub mod sandbox_failure_reason;
 pub mod sandbox_gpu;
 pub mod sandbox_gpu_list_response;
+pub mod sandbox_gpu_spot;
 pub mod sandbox_instance;
 pub mod sandbox_instance_status;
 pub mod sandbox_list_response;
@@ -89,6 +90,7 @@ pub mod sandbox_secret;
 pub mod sandbox_secret_list_response;
 pub mod sandbox_session;
 pub mod sandbox_signing_key_rotation;
+pub mod sandbox_spot;
 pub mod sandbox_status;
 pub mod status_response;
 pub mod token_create_response;
@@ -572,6 +574,10 @@ pub mod input_veed_fabric_10_resolution;
 pub mod input_veed_fabric_10_start_image;
 pub mod input_veed_fabric_10_audio;
 pub mod input_veed_fabric_10;
+pub mod input_veed_fabric_h_3_start_image;
+pub mod input_veed_fabric_h_3_audio;
+pub mod input_veed_fabric_h_3_resolution;
+pub mod input_veed_fabric_h_3;
 pub mod input_veed_video_background_removal_source_video;
 pub mod input_veed_video_background_removal;
 pub mod input_veo_3_aspect_ratio;
@@ -744,6 +750,7 @@ pub mod submit_body_topaz_video_upscaler_starlight_fast;
 pub mod submit_body_topaz_video_upscaler_starlight_hq;
 pub mod submit_body_topaz_video_upscaler_starlight_precise;
 pub mod submit_body_veed_fabric10;
+pub mod submit_body_veed_fabric_h3;
 pub mod submit_body_veed_video_background_removal;
 pub mod submit_body_veo3;
 pub mod submit_body_veo31;
@@ -855,6 +862,7 @@ pub use sandbox_event_list_response::SandboxEventListResponse;
 pub use sandbox_failure_reason::SandboxFailureReason;
 pub use sandbox_gpu::SandboxGpu;
 pub use sandbox_gpu_list_response::SandboxGpuListResponse;
+pub use sandbox_gpu_spot::SandboxGpuSpot;
 pub use sandbox_instance::SandboxInstance;
 pub use sandbox_instance_status::SandboxInstanceStatus;
 pub use sandbox_list_response::SandboxListResponse;
@@ -868,6 +876,7 @@ pub use sandbox_secret::SandboxSecret;
 pub use sandbox_secret_list_response::SandboxSecretListResponse;
 pub use sandbox_session::SandboxSession;
 pub use sandbox_signing_key_rotation::SandboxSigningKeyRotation;
+pub use sandbox_spot::SandboxSpot;
 pub use sandbox_status::SandboxStatus;
 pub use status_response::StatusResponse;
 pub use token_create_response::TokenCreateResponse;
@@ -1351,6 +1360,10 @@ pub use input_veed_fabric_10_resolution::InputVeedFabric10Resolution;
 pub use input_veed_fabric_10_start_image::InputVeedFabric10StartImage;
 pub use input_veed_fabric_10_audio::InputVeedFabric10Audio;
 pub use input_veed_fabric_10::InputVeedFabric10;
+pub use input_veed_fabric_h_3_start_image::InputVeedFabricH3StartImage;
+pub use input_veed_fabric_h_3_audio::InputVeedFabricH3Audio;
+pub use input_veed_fabric_h_3_resolution::InputVeedFabricH3Resolution;
+pub use input_veed_fabric_h_3::InputVeedFabricH3;
 pub use input_veed_video_background_removal_source_video::InputVeedVideoBackgroundRemovalSourceVideo;
 pub use input_veed_video_background_removal::InputVeedVideoBackgroundRemoval;
 pub use input_veo_3_aspect_ratio::InputVeo3AspectRatio;
@@ -1523,6 +1536,7 @@ pub use submit_body_topaz_video_upscaler_starlight_fast::SubmitBodyTopazVideoUps
 pub use submit_body_topaz_video_upscaler_starlight_hq::SubmitBodyTopazVideoUpscalerStarlightHq;
 pub use submit_body_topaz_video_upscaler_starlight_precise::SubmitBodyTopazVideoUpscalerStarlightPrecise;
 pub use submit_body_veed_fabric10::SubmitBodyVeedFabric10;
+pub use submit_body_veed_fabric_h3::SubmitBodyVeedFabricH3;
 pub use submit_body_veed_video_background_removal::SubmitBodyVeedVideoBackgroundRemoval;
 pub use submit_body_veo3::SubmitBodyVeo3;
 pub use submit_body_veo31::SubmitBodyVeo31;

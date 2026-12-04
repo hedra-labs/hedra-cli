@@ -24,9 +24,12 @@ pub struct Sandbox {
     /// How the sandbox is paid for: `lease` from the API wallet, or `capacity_reservation` by the workspace's capacity reservation. Fixed when the sandbox is created.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub billing_mode: Option<SandboxBillingMode>,
-    /// Why the sandbox ended. On an `active` sandbox, set only while its last lease is refused for funds (`unpaid`).
+    /// Why the sandbox ended. On an `active` sandbox, set only while its last lease is refused for funds (`unpaid`). `preempted`: Hedra reclaimed a spot sandbox's GPU.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end_reason: Option<SandboxEndReason>,
+    /// On a spot sandbox with an instance that failed `no_capacity`: whether on-demand capacity had room for it when this was read, so a create without `spot` may start, at the on-demand price. `false` may also mean that on-demand capacity could not be read. Null otherwise, on the list and the create answer, or when a capacity reservation covers the retry or its coverage could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_demand_available: Option<bool>,
     #[serde(default)]
     #[serde(with = "crate::core::flexible_datetime::offset")]
     pub created_at: DateTime<FixedOffset>,
@@ -69,6 +72,9 @@ pub struct Sandbox {
     /// The address of the port in `ports` from the public internet, beside `url`; the port's `auth` applies to both, and the same token works on both. Null wherever `url` is null, for a sandbox created while its environment served no public addresses, and while its compute pool serves none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub internet_url: Option<String>,
+    /// The request's `spot`: set for a sandbox on spot capacity, charged at the spot price, and null for one on on-demand capacity. Spot is not yet available to every workspace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot: Option<SandboxSpot>,
     #[serde(default)]
     pub billing: SandboxBillingSummary,
 }
@@ -90,6 +96,7 @@ pub struct SandboxBuilder {
     status: Option<SandboxStatus>,
     billing_mode: Option<SandboxBillingMode>,
     end_reason: Option<SandboxEndReason>,
+    on_demand_available: Option<bool>,
     created_at: Option<DateTime<FixedOffset>>,
     created_by: Option<SandboxCreator>,
     stopped_by: Option<SandboxCreator>,
@@ -102,6 +109,7 @@ pub struct SandboxBuilder {
     instances: Option<Vec<SandboxInstance>>,
     url: Option<String>,
     internet_url: Option<String>,
+    spot: Option<SandboxSpot>,
     billing: Option<SandboxBillingSummary>,
 }
 
@@ -143,6 +151,11 @@ impl SandboxBuilder {
 
     pub fn end_reason(mut self, value: SandboxEndReason) -> Self {
         self.end_reason = Some(value);
+        self
+    }
+
+    pub fn on_demand_available(mut self, value: bool) -> Self {
+        self.on_demand_available = Some(value);
         self
     }
 
@@ -206,6 +219,11 @@ impl SandboxBuilder {
         self
     }
 
+    pub fn spot(mut self, value: SandboxSpot) -> Self {
+        self.spot = Some(value);
+        self
+    }
+
     pub fn billing(mut self, value: SandboxBillingSummary) -> Self {
         self.billing = Some(value);
         self
@@ -230,6 +248,7 @@ impl SandboxBuilder {
             status: self.status.ok_or_else(|| BuildError::missing_field("status"))?,
             billing_mode: self.billing_mode,
             end_reason: self.end_reason,
+            on_demand_available: self.on_demand_available,
             created_at: self.created_at.ok_or_else(|| BuildError::missing_field("created_at"))?,
             created_by: self.created_by,
             stopped_by: self.stopped_by,
@@ -242,6 +261,7 @@ impl SandboxBuilder {
             instances: self.instances,
             url: self.url,
             internet_url: self.internet_url,
+            spot: self.spot,
             billing: self.billing.ok_or_else(|| BuildError::missing_field("billing"))?,
         })
     }
