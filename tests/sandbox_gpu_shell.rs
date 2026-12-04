@@ -231,7 +231,8 @@ async fn it_creates_an_idle_sandbox_and_stops_it_when_the_shell_exits() {
         if spot {
             args.push("--spot");
         }
-        let out = pty.spawn(&run.command(&args)).finish(WAIT);
+        let child = pty.spawn(&run.command(&args));
+        let out = child.finish(WAIT);
         assert!(pty.cooked(), "the terminal was left raw");
         assert_eq!(out.code, 3, "{}", out.stderr);
 
