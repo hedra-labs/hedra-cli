@@ -157,56 +157,64 @@ fn exec_command() -> Command {
 
 fn shell_command() -> Command {
     Command::new("shell")
-        .about("Open an interactive shell in a sandbox, or with --gpu in a new one that stops when the shell ends")
+        .about("Open an interactive shell in a sandbox, or with --image in a new one that stops when the shell ends")
         .after_long_help(EXIT_CODES)
-        .arg(sandbox_arg().required(false).required_unless_present("gpu"))
+        .arg(sandbox_arg().required(false).required_unless_present("image"))
+        .arg(
+            Arg::new("image")
+                .long("image")
+                .value_name("REF")
+                .conflicts_with("sandbox")
+                .help("Create a sandbox running this container image for this shell; add --gpu for one with a GPU"),
+        )
         .arg(
             Arg::new("gpu")
                 .long("gpu")
                 .value_name("MODEL:COUNT")
                 .conflicts_with("sandbox")
                 .requires("image")
-                .help("Create a sandbox with this GPU model and count, such as h100:1, for this shell"),
-        )
-        .arg(
-            Arg::new("image")
-                .long("image")
-                .value_name("REF")
-                .requires("gpu")
-                .help("With --gpu: the container image to run"),
+                .help(
+                    "With --image: the sandbox's GPU model and count, such as h100:1. Without it \
+                     the sandbox has no GPU, 1 CPU core and 2 GB of memory",
+                ),
         )
         .arg(
             Arg::new("max-duration")
                 .long("max-duration")
                 .value_name("DURATION")
-                .requires("gpu")
-                .help("With --gpu: stop the sandbox this long after it is created, such as 8h; 24h by default"),
+                // clap waives `requires("image")` beside a SANDBOX, since
+                // --image conflicts with one, so the conflict is declared here.
+                .conflicts_with("sandbox")
+                .requires("image")
+                .help("With --image: stop the sandbox this long after it is created, such as 8h; 24h by default"),
         )
         .arg(
             Arg::new("replicas")
                 .long("replicas")
                 .value_name("N")
-                .requires("gpu")
+                .conflicts_with("sandbox")
+                .requires("image")
                 .value_parser(clap::value_parser!(i64).range(1..=MAX_REPLICAS))
-                .help("With --gpu: how many instances to create, at most your workspace's sandbox quota; 1 by default. Every one stops with the shell"),
+                .help("With --image: how many instances to create, at most your workspace's sandbox quota; 1 by default, and only 1 without --gpu. Every one stops with the shell"),
         )
         .arg(
             Arg::new("spot")
                 .long("spot")
                 .action(ArgAction::SetTrue)
                 .requires("gpu")
+                .conflicts_with("sandbox")
                 .help("With --gpu: create a spot sandbox, at the spot price `hedra-cli sandbox gpus` lists")
                 .long_help(
                     "With --gpu: create a spot sandbox, at the spot price `hedra-cli sandbox gpus` \
-                     lists. Its provider can take the GPU back at any time, with about a minute's \
-                     warning: the sandbox then ends as `preempted`, its disk is lost, and the \
+                     lists. Hedra can reclaim the GPU at any time: the sandbox then ends as \
+                     `preempted`, its disk is lost, and the \
                      charge stops then. There is no fallback to on-demand: when no spot GPU is \
-                     free the create fails, and nothing is created at the on-demand price.",
+                     free the sandbox waits for capacity and can fail with no capacity; nothing is created at the on-demand price.",
                 ),
         )
         .arg(term_arg())
         .arg(replica_arg().help(
-            "The replica to reach, from 0; with --gpu, below --replicas, else \
+            "The replica to reach, from 0; with --image, below --replicas, else \
              `hedra-cli sandbox get --sandbox <SANDBOX>` lists them",
         ))
 }
@@ -454,7 +462,7 @@ fn dispatch(verb: &str, m: &ArgMatches, ctx: &dyn std::any::Any) -> Result<(), C
                 }
             }
         }
-        "shell" if m.get_one::<String>("gpu").is_some() => match gpu_shell_args(m, ctx) {
+        "shell" if m.get_one::<String>("image").is_some() => match gpu_shell_args(m, ctx) {
             Ok((shell, transport)) => unwinding(json_errors, || {
                 run_async(gpu_shell::run(&api, transport, shell, json_errors))
             }),
@@ -515,14 +523,14 @@ fn dry_run(verb: &str, m: &ArgMatches) -> Result<(), Failure> {
     if m.try_get_one::<String>("sandbox").ok().flatten().is_some() {
         target(m)?;
     }
-    if verb == "shell" {
+    if verb == "shell" && m.get_one::<String>("image").is_some() {
         if let Some(gpu) = m.get_one::<String>("gpu") {
             check_gpu(gpu)?;
-            if let Some(raw) = m.get_one::<String>("max-duration") {
-                render::parse_duration(raw).map_err(Failure::rejected)?;
-            }
-            check_shell_replica(m)?;
         }
+        if let Some(raw) = m.get_one::<String>("max-duration") {
+            render::parse_duration(raw).map_err(Failure::rejected)?;
+        }
+        check_shell_replica(m)?;
     }
     if verb == "exec" {
         exec_env(m)?;
@@ -541,7 +549,7 @@ fn dry_run(verb: &str, m: &ArgMatches) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `shell --gpu`'s arguments, checked before any request.
+/// `shell --image`'s arguments, checked before any request.
 fn gpu_shell_args(
     m: &ArgMatches,
     ctx: &AppContext,
@@ -552,8 +560,10 @@ fn gpu_shell_args(
     ),
     Failure,
 > {
-    let gpu = m.get_one::<String>("gpu").expect("checked").clone();
-    check_gpu(&gpu)?;
+    let gpu = m.get_one::<String>("gpu").cloned();
+    if let Some(gpu) = &gpu {
+        check_gpu(gpu)?;
+    }
     let ttl_seconds = match m.get_one::<String>("max-duration") {
         Some(raw) => render::parse_duration(raw).map_err(Failure::rejected)?,
         None => gpu_shell::DEFAULT_MAX_DURATION,
@@ -562,7 +572,7 @@ fn gpu_shell_args(
         gpu,
         image: m
             .get_one::<String>("image")
-            .expect("required by --gpu")
+            .expect("the create form is chosen by --image")
             .clone(),
         ttl_seconds,
         term: m.get_one::<String>("term").cloned(),
@@ -582,14 +592,21 @@ fn gpu_shell_args(
     Ok((shell, transport))
 }
 
-/// `shell --gpu`'s `--replica`, refused before the create unless it is below
-/// `--replicas`, so no sandbox is paid for that the shell cannot open in.
+/// `shell --image`'s `--replica`, refused before the create unless it is
+/// below `--replicas`, so no sandbox is paid for that the shell cannot open
+/// in. `--replicas` above 1 is refused first without `--gpu`: the API takes
+/// one replica for a sandbox with no GPU.
 fn check_shell_replica(m: &ArgMatches) -> Result<i64, Failure> {
     let replicas = m.get_one::<i64>("replicas").copied().unwrap_or(1);
+    if replicas > 1 && m.get_one::<String>("gpu").is_none() {
+        return Err(Failure::rejected(format!(
+            "--replicas {replicas} needs --gpu: a sandbox with no GPU has 1 replica."
+        )));
+    }
     let replica = replica(m);
     if replica >= replicas {
         return Err(Failure::rejected(format!(
-            "--replica {replica} is not among the {replicas} replica{} --gpu creates; \
+            "--replica {replica} is not among the {replicas} replica{} --image creates; \
              they are numbered from 0, so raise --replicas or lower --replica.",
             if replicas == 1 { "" } else { "s" }
         )));
@@ -747,16 +764,20 @@ fn check_gpu(gpu: &str) -> Result<(), Failure> {
 /// How long each read before `shell --gpu`'s create may take.
 const PRE_CREATE_READ: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The warnings from the two reads before `shell --gpu`'s create: on any
-/// failure or after `read`, a read's line is skipped and the create goes
-/// ahead. The quota counts every one of the `replicas` instances' GPUs.
+/// The warnings from the two reads before `shell --image --gpu`'s create: on
+/// any failure or after `read`, a read's line is skipped and the create goes
+/// ahead. The quota counts every one of the `replicas` instances' GPUs. A
+/// sandbox with no GPU has neither to warn about, so nothing is read.
 async fn warnings_before_create(
     api: &Api,
-    gpu: &str,
+    gpu: Option<&str>,
     replicas: i64,
     spot: bool,
     read: std::time::Duration,
 ) -> Vec<String> {
+    let Some(gpu) = gpu else {
+        return Vec::new();
+    };
     let (model, count) = gpu.split_once(':').unwrap_or((gpu, "1"));
     let count: i64 = count
         .parse::<i64>()
@@ -955,13 +976,17 @@ mod tests {
     }
 
     #[test]
-    fn shell_takes_a_sandbox_or_gpu_and_image() {
+    fn shell_takes_a_sandbox_or_an_image_with_an_optional_gpu() {
         let parse = |args: &[&str]| {
             shell_command()
                 .try_get_matches_from(std::iter::once("shell").chain(args.iter().copied()))
         };
         assert!(parse(&["train"]).is_ok());
         assert!(parse(&["--gpu", "h100:1", "--image", "i"]).is_ok());
+        // No --gpu: a sandbox with no GPU.
+        assert!(parse(&["--image", "i"]).is_ok());
+        assert!(parse(&["--image", "i", "--max-duration", "8h", "--replicas", "1"]).is_ok());
+        assert!(parse(&["train", "--image", "i"]).is_err());
         assert!(parse(&[]).is_err());
         assert!(parse(&["--gpu", "h100:1"]).is_err());
         assert!(parse(&["train", "--gpu", "h100:1", "--image", "i"]).is_err());
@@ -981,8 +1006,9 @@ mod tests {
         let plain = parse(&["--gpu", "b300:1", "--image", "i"]).unwrap();
         assert!(!plain.get_flag("spot"));
         assert!(parse(&["train", "--spot"]).is_err());
+        assert!(parse(&["--image", "i", "--spot"]).is_err());
         let help = shell_command().render_long_help().to_string();
-        for said in ["about a minute", "disk is lost", "no fallback to on-demand"] {
+        for said in ["at any time", "disk is lost", "no fallback to on-demand"] {
             assert!(
                 help.split_whitespace()
                     .collect::<Vec<_>>()
@@ -1089,7 +1115,7 @@ mod tests {
     }
 
     #[test]
-    fn shell_takes_replicas_only_with_gpu_and_a_replica_below_it() {
+    fn shell_takes_replicas_only_with_an_image_and_a_replica_below_it() {
         let parse = |args: &[&str]| {
             shell_command()
                 .try_get_matches_from(std::iter::once("shell").chain(args.iter().copied()))
@@ -1116,12 +1142,25 @@ mod tests {
         let f = check_shell_replica(&with(&["--replica", "1"])).unwrap_err();
         assert_eq!(f.class, Class::Rejected);
         assert!(
-            f.message.contains("the 1 replica --gpu creates"),
+            f.message.contains("the 1 replica --image creates"),
             "{}",
             f.message
         );
         let f = check_shell_replica(&with(&["--replicas", "2", "--replica", "2"])).unwrap_err();
         assert!(f.message.contains("the 2 replicas"), "{}", f.message);
+        // Without --gpu the sandbox has one replica.
+        let no_gpu = |extra: &[&str]| parse(&[&["--image", "i"][..], extra].concat()).unwrap();
+        assert_eq!(check_shell_replica(&no_gpu(&[])).unwrap(), 0);
+        assert_eq!(
+            check_shell_replica(&no_gpu(&["--replicas", "1"])).unwrap(),
+            0
+        );
+        let f = check_shell_replica(&no_gpu(&["--replicas", "2", "--replica", "1"])).unwrap_err();
+        assert_eq!(f.class, Class::Rejected);
+        assert_eq!(
+            f.message,
+            "--replicas 2 needs --gpu: a sandbox with no GPU has 1 replica."
+        );
         let help = shell_command().render_long_help().to_string();
         assert!(help.contains("--replicas <N>"), "{help}");
     }
@@ -1171,7 +1210,8 @@ mod tests {
             let server = server(Duration::ZERO).await;
             let api = Api::for_tests(&server.uri());
             let lines =
-                warnings_before_create(&api, "h100:1", 1, false, Duration::from_secs(5)).await;
+                warnings_before_create(&api, Some("h100:1"), 1, false, Duration::from_secs(5))
+                    .await;
             assert_eq!(lines.len(), 2, "{lines:?}");
             assert!(lines[0].contains("No h100 is free"), "{lines:?}");
             assert!(lines[1].contains("0 GPUs left"), "{lines:?}");
@@ -1183,7 +1223,8 @@ mod tests {
             let api = Api::for_tests(&server.uri());
             let started = Instant::now();
             let lines =
-                warnings_before_create(&api, "h100:1", 1, false, Duration::from_millis(200)).await;
+                warnings_before_create(&api, Some("h100:1"), 1, false, Duration::from_millis(200))
+                    .await;
             assert!(lines.is_empty(), "{lines:?}");
             assert!(started.elapsed() < Duration::from_secs(1));
         }
@@ -1202,14 +1243,14 @@ mod tests {
                 .await;
             let api = Api::for_tests(&server.uri());
             let read = Duration::from_secs(5);
-            assert!(warnings_before_create(&api, "h100:2", 1, false, read)
+            assert!(warnings_before_create(&api, Some("h100:2"), 1, false, read)
                 .await
                 .is_empty());
-            let lines = warnings_before_create(&api, "h100:1", 4, false, read).await;
+            let lines = warnings_before_create(&api, Some("h100:1"), 4, false, read).await;
             assert_eq!(lines.len(), 1, "{lines:?}");
             assert!(lines[0].contains("2 GPUs left"), "{lines:?}");
             assert_eq!(
-                warnings_before_create(&api, "h100:2", 2, false, read)
+                warnings_before_create(&api, Some("h100:2"), 2, false, read)
                     .await
                     .len(),
                 1

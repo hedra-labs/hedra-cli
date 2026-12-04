@@ -246,6 +246,68 @@ async fn it_creates_an_idle_sandbox_and_stops_it_when_the_shell_exits() {
     assert!(!out.stderr.contains("Connection lost"), "{}", out.stderr);
 }
 
+/// Without `--gpu` the create names no GPU and no sizes, so the API's
+/// defaults for a sandbox with no GPU apply, and neither pre-create read
+/// about GPUs is made.
+#[tokio::test]
+async fn without_a_gpu_it_creates_a_sandbox_with_none() {
+    let broker = FakeBroker::start();
+    broker.push_exec(ExecScript::admit([Step::Start, Step::Exit(0)]));
+    let server = api(&broker, 0).await;
+    let run = Run::new(&server);
+    let pty = Pty::open(24, 80);
+    let child = pty.spawn(&run.command(&["sandbox", "shell", "--image", "python:3.12"]));
+    let out = child.finish(WAIT);
+    assert!(pty.cooked(), "the terminal was left raw");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+
+    let sent = creates(&server).await;
+    assert_eq!(sent.len(), 1);
+    let body = &sent[0];
+    assert!(body.get("gpu").is_none(), "{body}");
+    assert!(body.get("resources").is_none(), "{body}");
+    assert_eq!(body["image"], "python:3.12");
+    assert_eq!(body["idle"], true);
+    assert_eq!(body["ttl_seconds"], 86400);
+    for read in ["/v3/sandboxes/gpus", "/v3/sandboxes/quota"] {
+        assert!(requests_to(&server, "GET", read).await.is_empty(), "{read}");
+    }
+    assert_eq!(stops(&server).await, 1);
+}
+
+/// The API takes one replica for a sandbox with no GPU, so `--replicas`
+/// above 1 without `--gpu` is refused before any request, `--dry-run`
+/// included.
+#[tokio::test]
+async fn without_a_gpu_more_than_one_replica_is_refused_before_the_create() {
+    let server = MockServer::start().await;
+    let run = Run::new(&server);
+    for extra in [
+        &["--replicas", "2"][..],
+        &["--replicas", "2", "--replica", "1"][..],
+        &["--replicas", "2", "--dry-run"][..],
+    ] {
+        let mut args = vec!["sandbox", "shell", "--image", "python:3.12"];
+        args.extend_from_slice(extra);
+        let out = run.run(&args);
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(255), "{extra:?}: {err}");
+        assert_eq!(
+            class_line(&err),
+            Some(
+                "hedra-cli: Rejected request (19): --replicas 2 needs --gpu: a sandbox with \
+                 no GPU has 1 replica."
+            ),
+            "{extra:?}: {err}"
+        );
+    }
+    assert!(server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .is_empty());
+}
+
 #[tokio::test]
 async fn without_a_terminal_nothing_is_created() {
     let broker = FakeBroker::start();
@@ -842,6 +904,52 @@ async fn a_failed_ready_wait_stops_the_sandbox() {
     assert!(broker.calls().is_empty());
 }
 
+/// A ready wait that fails for capacity names the GPU that was not free, or,
+/// for a sandbox with no GPU, none.
+#[tokio::test]
+async fn a_ready_wait_with_no_capacity_names_the_gpu_or_none() {
+    for (gpu, args, message) in [
+        (
+            json!("h100:1"),
+            &["sandbox", "shell", "--gpu", "h100:1", "--image", "i"][..],
+            "No `h100:1` is free right now. Run `hedra-cli sandbox gpus`.",
+        ),
+        (
+            Value::Null,
+            &["sandbox", "shell", "--image", "i"][..],
+            "No capacity is free for it right now.",
+        ),
+    ] {
+        let broker = FakeBroker::start();
+        let read = |status: &str| {
+            let mut s = sandbox(
+                GPU_ID,
+                "shell-aaaaaa",
+                status,
+                json!([{"replica": 0, "status": "failed", "failure_reason": "no_capacity"}]),
+            );
+            s["gpu"] = gpu.clone();
+            if gpu.is_null() {
+                s["gpu_model"] = Value::Null;
+            }
+            ResponseTemplate::new(200).set_body_json(s)
+        };
+        let server = api_with(&broker, 0, read("active"), read("ended")).await;
+        let pty = Pty::open(24, 80);
+        let child = pty.spawn(&Run::new(&server).command(args));
+        let out = child.finish(WAIT);
+        assert!(pty.cooked(), "the terminal was left raw");
+        assert_eq!(out.code, 255, "{}", out.stderr);
+        assert_eq!(
+            class_line(&out.stderr),
+            Some(format!("hedra-cli: No capacity (14): {message}").as_str()),
+            "{}",
+            out.stderr
+        );
+        assert_eq!(stops(&server).await, 1);
+    }
+}
+
 /// A ready wait that sees the instance stop says so as `logs -f` does, and
 /// names the sandbox's output by id: the stop that follows frees its name.
 #[tokio::test]
@@ -1234,7 +1342,7 @@ async fn a_replica_past_replicas_is_refused_before_the_create() {
         assert!(
             class_line(&err).is_some_and(|l| l
                 .starts_with("hedra-cli: Rejected request (19): --replica ")
-                && l.contains("--gpu creates")),
+                && l.contains("--image creates")),
             "{extra:?}: {err}"
         );
     }

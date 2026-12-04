@@ -32,9 +32,9 @@ pub(crate) fn stop_reason(s: &Sandbox) -> Option<String> {
 }
 
 /// What `preempted` means, after a line that names it: the sandbox ran on
-/// spot capacity, and nothing of Hedra's or the caller's ended it.
+/// spot capacity and Hedra reclaimed its GPU.
 pub(crate) const PREEMPTED: &str =
-    "The provider took its GPU back, and the charge stopped then; its disk is gone.";
+    "Hedra reclaimed its GPU, and the charge stopped then; its disk is gone.";
 
 /// Whether an instance failed because its provider took its spot GPU back.
 /// Read from the reason's text, so it holds for a build whose generated

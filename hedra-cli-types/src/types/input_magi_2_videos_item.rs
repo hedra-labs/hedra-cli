@@ -5,7 +5,7 @@ use super::*;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "source")]
 #[non_exhaustive]
-pub enum InputSeedance15ProStartImage {
+pub enum InputMagi2VideosItem {
         #[serde(rename = "url")]
         #[non_exhaustive]
         Url {
@@ -27,7 +27,7 @@ pub enum InputSeedance15ProStartImage {
         __Unknown(serde_json::Value),
 }
 
-impl InputSeedance15ProStartImage {
+impl InputMagi2VideosItem {
     pub fn url(url: String) -> Self {
         Self::Url { url }
     }

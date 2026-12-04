@@ -105,7 +105,7 @@ pub(crate) async fn create(
 }
 
 /// [`create`], with `spot: {}` in the request when `spot` is set: a sandbox
-/// on capacity its provider can take back, at the spot price.
+/// on capacity Hedra can reclaim, at the spot price.
 pub(crate) async fn create_as(
     api: &Api,
     body: &CreateSandboxRequest,
@@ -229,7 +229,7 @@ fn spot_capacity(a: &Answer, failure: Failure) -> Failure {
     if failure.class != Class::NoCapacity || !is_spot(&a.raw) {
         return failure;
     }
-    let gpu = escape_controls(&a.sandbox.gpu);
+    let gpu = escape_controls(a.sandbox.gpu.as_deref().unwrap_or("GPU"));
     let next = match on_demand_available(&a.raw) {
         Some(true) => format!(
             "On-demand `{gpu}` is free: create it again without `--spot`, at the on-demand price."
@@ -376,11 +376,13 @@ pub(crate) fn readiness(s: &Sandbox, waiter: Waiter) -> Readiness {
             Some(SandboxFailureReason::NoCapacity) => {
                 return Readiness::Failed(Failure::new(
                     Class::NoCapacity,
-                    format!(
-                        "No `{}` is free right now. Run `{}`.",
-                        s.gpu,
-                        super::render::GPUS_COMMAND
-                    ),
+                    match s.gpu.as_deref() {
+                        Some(gpu) => format!(
+                            "No `{gpu}` is free right now. Run `{}`.",
+                            super::render::GPUS_COMMAND
+                        ),
+                        None => "No capacity is free for it right now.".to_string(),
+                    },
                 ))
             }
             Some(SandboxFailureReason::QuotaExceeded) => Class::Limit,
@@ -968,6 +970,25 @@ mod tests {
         ));
     }
 
+    /// The no-capacity line names the GPU that was not free, and none for a
+    /// sandbox with no GPU, whose `gpu` is null.
+    #[test]
+    fn no_capacity_names_the_gpu_or_none() {
+        let message = |s: &Sandbox| match readiness(s, Waiter::Stops) {
+            Readiness::Failed(f) => f.message,
+            _ => panic!("the wait did not fail"),
+        };
+        let mut s = sandbox("active", instance("failed", Some("no_capacity")), None);
+        assert_eq!(
+            message(&s),
+            "No `h100:1` is free right now. Run `hedra-cli sandbox gpus`."
+        );
+        s.gpu = None;
+        s.gpu_model = None;
+        assert_eq!(message(&s), "No capacity is free for it right now.");
+        assert_eq!(class(&s), Some(Class::NoCapacity));
+    }
+
     #[test]
     fn each_ending_maps_to_its_class() {
         let failed = |reason| sandbox("active", instance("failed", Some(reason)), None);
@@ -1109,7 +1130,7 @@ mod tests {
         assert_eq!(f.class, Class::NotReady);
         assert_eq!(
             f.message,
-            "Replica 0 of `train` failed to start: preempted. The provider took its GPU back, \
+            "Replica 0 of `train` failed to start: preempted. Hedra reclaimed its GPU, \
              and the charge stopped then; its disk is gone."
         );
         // Another reason reads as it did.
@@ -1132,7 +1153,7 @@ mod tests {
         };
         assert_eq!(
             f.message,
-            "`train` stopped before it was ready: preempted. The provider took its GPU back, \
+            "`train` stopped before it was ready: preempted. Hedra reclaimed its GPU, \
              and the charge stopped then; its disk is gone."
         );
     }
