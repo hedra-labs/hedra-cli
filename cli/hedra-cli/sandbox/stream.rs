@@ -1817,6 +1817,24 @@ mod tests {
         );
     }
 
+    #[test]
+    fn another_replicas_preemption_is_only_used_for_an_instance_failed_sandbox() {
+        let mut other = replica("failed", Some("preempted"), true);
+        other["replica"] = serde_json::json!(1);
+        let mut s = two_replicas(serde_json::json!([replica("stopped", None, true), other,]));
+        s.status = hedra_cli_sdk::api::SandboxStatus::Ended;
+        s.end_reason = Some(hedra_cli_sdk::api::SandboxEndReason::CallerStopped);
+        assert_eq!(state_line(&s, "box", 0), "`box` is ended (caller_stopped).");
+        assert!(render::preempted_note(&s, 0).is_empty());
+        // The instance that was actually preempted still gets its own note.
+        assert_eq!(render::preempted_note(&s, 1), format!(" {TAKEN_BACK}"));
+        s.end_reason = Some(hedra_cli_sdk::api::SandboxEndReason::InstanceFailed);
+        assert_eq!(render::preempted_note(&s, 0), format!(" {TAKEN_BACK}"));
+        s.status = hedra_cli_sdk::api::SandboxStatus::Active;
+        s.end_reason = None;
+        assert!(render::preempted_note(&s, 0).is_empty());
+    }
+
     /// A sandbox with no GPU has a null `gpu`, so its capacity line names none.
     #[test]
     fn a_sandbox_with_no_gpu_that_found_no_capacity_names_no_gpu() {

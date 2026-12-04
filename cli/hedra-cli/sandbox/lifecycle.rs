@@ -1440,10 +1440,7 @@ mod tests {
                 panic!("a 400 is a refusal");
             };
             assert_eq!(f.class, Class::Rejected);
-            assert!(
-                f.message.starts_with("This GPU model is not offered spot."),
-                "{f:?}"
-            );
+            assert_eq!(f.message, "m. Leave out `--spot` to create it on demand.");
             assert_eq!(posts(&server).await.len(), 1);
         }
 

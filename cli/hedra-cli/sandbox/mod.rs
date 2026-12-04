@@ -206,9 +206,9 @@ fn shell_command() -> Command {
                 .help("With --gpu: create a spot sandbox, at the spot price `hedra-cli sandbox gpus` lists")
                 .long_help(
                     "With --gpu: create a spot sandbox, at the spot price `hedra-cli sandbox gpus` \
-                     lists. Hedra can reclaim the GPU at any time: the sandbox then ends as \
-                     `preempted`, its disk is lost, and the \
-                     charge stops then. There is no fallback to on-demand: when no spot GPU is \
+                     lists. Hedra can reclaim an instance's GPU at any time: that instance ends as \
+                     `preempted`, its disk is lost, and billing for that instance stops then. \
+                     Other replicas can keep running. There is no fallback to on-demand: when no spot GPU is \
                      free the sandbox waits for capacity and can fail with no capacity; nothing is created at the on-demand price.",
                 ),
         )
@@ -808,8 +808,8 @@ async fn warnings_before_create(
 }
 
 /// What the GPU list says of `model` before a create: that none is free, on
-/// demand or, for a spot create, spot, whose entry is the row's `spot`; and
-/// for a spot create, that the list offers the model no spot entry at all.
+/// demand or, for a spot create, spot, whose entry is the row's `spot`.
+/// A missing spot entry leaves any refusal to the create route.
 fn capacity_warning(
     gpus: &hedra_cli_sdk::api::SandboxGpuListResponse,
     model: &str,
@@ -824,15 +824,11 @@ fn capacity_warning(
         });
     }
     match &row.spot {
-        None => Some(format!(
-            "`{}` lists no spot price for {model}, so the create may be refused.",
-            render::GPUS_COMMAND
-        )),
         Some(entry) if entry.available == Some(false) => Some(format!(
             "No spot {model} is free right now, so the sandbox may wait for one, or fail with \
              no capacity."
         )),
-        Some(_) => None,
+        _ => None,
     }
 }
 
@@ -1045,8 +1041,7 @@ mod tests {
             )
             .unwrap(),
         ] {
-            let line = capacity_warning(&gpus, "b300", true).unwrap();
-            assert!(line.contains("lists no spot price for b300"), "{line}");
+            assert_eq!(capacity_warning(&gpus, "b300", true), None);
         }
         // A model the list does not name warns of nothing.
         assert_eq!(

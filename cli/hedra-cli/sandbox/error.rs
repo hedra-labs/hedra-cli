@@ -210,14 +210,6 @@ fn spot_refusal(reason: Option<&str>, message: &str) -> String {
         Some("unknown") => "This API does not take `--spot` yet. Leave it out to create the \
              sandbox on demand."
             .to_string(),
-        Some("unsupported_value") => "Spot sandboxes are not available to this workspace yet. \
-             Leave out `--spot` to create it on demand."
-            .to_string(),
-        Some("unsupported_combination") => format!(
-            "This GPU model is not offered spot. Run `{}` for the models with a spot price, or \
-             leave out `--spot` to create it on demand.",
-            super::render::GPUS_COMMAND
-        ),
         _ if message.is_empty() => {
             "Hedra refused `--spot`. Leave it out to create the sandbox on demand.".to_string()
         }
@@ -445,17 +437,24 @@ mod tests {
         assert_eq!(off.class, Class::Rejected);
         assert_eq!(
             off.message,
-            "Spot sandboxes are not available to this workspace yet. Leave out `--spot` to \
-             create it on demand."
+            "spot is not supported here. Leave out `--spot` to create it on demand."
         );
         assert_eq!(off.reason.as_deref(), Some("INVALID_ARGUMENT"));
         assert_eq!(off.trace_id.as_deref(), Some("trace_1"));
         let unpriced = spot_refused(Some("unsupported_combination"));
         assert_eq!(
             unpriced.message,
-            "This GPU model is not offered spot. Run `hedra-cli sandbox gpus` for the models \
-             with a spot price, or leave out `--spot` to create it on demand."
+            "spot is not supported here. Leave out `--spot` to create it on demand."
         );
+        for (reason, message) in [
+            ("unsupported_combination", "The GPU model 'a100' is not offered as spot; GET /v3/sandboxes/gpus lists the ones that are, as each one's spot."),
+            ("unsupported_value", "Spot sandboxes are not available yet; leave spot out."),
+        ] {
+            assert_eq!(
+                spot_refusal(Some(reason), message),
+                format!("{message} Leave out `--spot` to create it on demand.")
+            );
+        }
         // A reason this build does not know keeps the server's sentence.
         assert_eq!(
             spot_refused(Some("later")).message,

@@ -47,8 +47,9 @@ pub(crate) struct GpuShell {
 }
 
 /// What `--spot` means, said before the create is sent.
-const SPOT_NOTE: &str = "Spot: Hedra can reclaim the GPU at any time. The sandbox then ends, \
-    its disk is lost, and it is not moved to on-demand.";
+const SPOT_NOTE: &str =
+    "Spot: Hedra can reclaim the GPU of any instance at any time. That instance's \
+    disk is lost; other replicas can keep running. There is no fallback to on-demand.";
 
 static CREATED: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 

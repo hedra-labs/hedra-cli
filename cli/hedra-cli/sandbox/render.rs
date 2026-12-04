@@ -43,7 +43,8 @@ pub(crate) fn preempted(reason: &hedra_cli_sdk::api::SandboxFailureReason) -> bo
 
 /// [`PREEMPTED`] with a leading space when the sandbox ended `preempted`,
 /// or the instance at `replica` was preempted, or, when that one has no
-/// failure, any instance was; else nothing.
+/// failure and the sandbox ended `instance_failed`, another instance was;
+/// else nothing.
 pub(crate) fn preempted_note(s: &Sandbox, replica: i64) -> String {
     let ended_preempted = s
         .end_reason
@@ -53,7 +54,13 @@ pub(crate) fn preempted_note(s: &Sandbox, replica: i64) -> String {
     let own = instances()
         .find(|i| i.replica == replica)
         .and_then(|i| i.failure_reason.as_ref());
-    let reason = own.or_else(|| instances().find_map(|i| i.failure_reason.as_ref()));
+    let reason = own.or_else(|| {
+        if s.end_reason == Some(hedra_cli_sdk::api::SandboxEndReason::InstanceFailed) {
+            instances().find_map(|i| i.failure_reason.as_ref())
+        } else {
+            None
+        }
+    });
     if ended_preempted || reason.is_some_and(preempted) {
         format!(" {PREEMPTED}")
     } else {

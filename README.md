@@ -393,9 +393,11 @@ price is not offered spot.
 - **Create one:** `sandbox shell --gpu <MODEL:COUNT> --image <REF> --spot`. `sandbox create`
   takes the request's `spot` field as an object:
   `--json '{"spot": {}, …}'`.
-- **Hedra can reclaim the GPU at any time.** The instance ends with the failure reason
-  `preempted`, its disk is lost, and the charge stops at that moment. Save what matters
-  outside the sandbox as the work goes.
+- **Hedra can reclaim an instance's GPU at any time.** Without automatic restart, that
+  instance ends with the failure reason `preempted`, its disk is lost, and billing for
+  that instance stops. Other replicas can keep running. With `sandbox create --restart always`,
+  a preempted instance starts again with an empty disk; `last_preempted_at` records the
+  preemption. Save what matters outside the sandbox as the work goes.
 - **There is no fallback to on-demand.** When no spot GPU is free the sandbox waits
   while a spot machine is launched. It fails with `no_capacity` if none can be launched
   within the scheduling limit; nothing is created at the on-demand price. `shell --gpu --spot` then
