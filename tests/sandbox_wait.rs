@@ -317,6 +317,31 @@ async fn create_refuses_what_wait_cannot_send_before_any_request() {
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 
+/// The root's own flags before `sandbox` still reach the `--wait` create.
+#[tokio::test]
+async fn create_wait_takes_root_flags_before_the_group() {
+    let server = server(vec![train("active", running())]).await;
+    let run = Run::new(&server);
+    for root in [
+        &["--human", "--debug"][..],
+        &["--format", "json", "--spec-version", "3.26.9"],
+        &["--query", "id", "-q"],
+    ] {
+        let args: Vec<&str> = root
+            .iter()
+            .copied()
+            .chain(["sandbox", "create", "--json", BODY, "--wait", "--dry-run"])
+            .collect();
+        let out = run.run(&args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        assert!(
+            stderr(&out).contains("Sent no request (--dry-run)."),
+            "{args:?}"
+        );
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
 #[test]
 fn create_help_lists_wait_and_every_generated_flag() {
     let help = |args: &[&str]| {
@@ -337,6 +362,12 @@ fn create_help_lists_wait_and_every_generated_flag() {
     ] {
         assert!(with.contains(flag), "{flag}: {with}");
     }
+    let via_help = help(&["help", "sandbox", "create"]);
+    assert!(via_help.contains("--wait"), "{via_help}");
     let wait = help(&["sandbox", "wait", "--help"]);
+    assert!(
+        wait.contains("sandbox create --json <BODY> --wait"),
+        "{wait}"
+    );
     assert!(wait.contains("--timeout <DURATION>"), "{wait}");
 }

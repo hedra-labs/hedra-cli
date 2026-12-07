@@ -89,8 +89,9 @@ fn timeout_arg() -> Arg {
         .long("timeout")
         .value_name("DURATION")
         .help(
-            "How long to wait: whole seconds, or a number with s, m, h or d, at most 7d; 15m by \
-             default, the pool's scheduling limit. 0 reads the sandbox once",
+            "How long to wait: whole seconds, or a number with s, m, h or d, at most 7d; 20m by \
+             default, past the pool's 15-minute scheduling limit, so a sandbox no machine was \
+             found for ends no_capacity. 0 reads the sandbox once",
         )
 }
 
@@ -99,16 +100,18 @@ const WAIT_OUTCOMES: &str = "\
 Exits 0 once every replica is running and none is restarting, printing the \
 sandbox as `get` does. Exits 13 when the sandbox stops or fails first, or \
 --timeout passes while it is still starting; 14 when no GPU was free for it \
-(no_capacity); 130 on Ctrl-C. The sandbox is left as it is either way: a wait \
-that ends early neither stops it nor restarts it, and it is billed while it \
-runs.";
+(no_capacity); 16 when a quota stopped it (quota_exceeded); 17 when no read \
+answered; 130 on Ctrl-C. The sandbox is left as it is either way: a wait that \
+ends early neither stops it nor restarts it, and it is billed while it runs, \
+so the line names the `sandbox stop` that ends it.";
 
 fn wait_command() -> Command {
     Command::new("wait")
         .about("Wait until every replica of a sandbox is running")
         .long_about(format!(
             "Wait until every replica of a sandbox is running, reading it every 2 seconds for a \
-             minute, then every 5, and riding out the API's transient errors.\n\n{WAIT_OUTCOMES}"
+             minute, then every 5, and riding out the API's transient errors. `sandbox create \
+             --json <BODY> --wait` creates a sandbox and runs the same wait.\n\n{WAIT_OUTCOMES}"
         ))
         .after_long_help(EXIT_CODES)
         .arg(sandbox_arg())
@@ -148,7 +151,9 @@ pub(crate) fn create_with_wait(
         .iter()
         .skip(1)
         .any(|a| a == "--wait" || a == "--timeout" || a.starts_with("--timeout=") || help(a));
-    if !asked {
+    // `hedra-cli help sandbox create`, clap's own help subcommand.
+    let help_command = args.get(1).is_some_and(|a| a == "help");
+    if !asked && !help_command {
         return None;
     }
     // The root's own flags, which the generated tree does not declare: an
@@ -168,7 +173,11 @@ pub(crate) fn create_with_wait(
             .num_args(1)
             .global(true),
     );
-    let unhelped = args.iter().filter(|a| !help(a));
+    let unhelped = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| !help(a) && !(help_command && *i == 1))
+        .map(|(_, a)| a);
     let matches = probe.try_get_matches_from(unhelped).ok()?;
     let (group, sub) = matches.subcommand()?;
     if group != GROUP || sub.subcommand_name() != Some("create") {

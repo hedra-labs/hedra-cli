@@ -13,9 +13,10 @@ use super::names::Target;
 use super::render;
 use super::stream::{self, NextSig, Sig};
 
-/// `--timeout`'s default: the pool's scheduling limit, after which a
-/// sandbox still waiting for a machine fails `no_capacity`.
-pub(crate) const DEFAULT_TIMEOUT: Duration = lifecycle::START_BUDGET;
+/// `--timeout`'s default: the pool's 15-minute scheduling limit, after
+/// which a sandbox still waiting for a machine fails `no_capacity`, and 5
+/// minutes for that failure to be written and read.
+pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 /// The longest `--timeout`.
 const MAX_TIMEOUT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -507,6 +508,48 @@ mod tests {
             lines.last().unwrap().starts_with("`train` is running"),
             "{lines:?}"
         );
+    }
+
+    /// One replica failing while another runs leaves a sandbox that is
+    /// still billed, so the line names the stop; a quota failure is Limit.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_replica_of_a_running_sandbox_names_the_stop() {
+        for (reason, class) in [
+            ("image_pull_failed", Class::NotReady),
+            ("no_capacity", Class::NoCapacity),
+            ("quota_exceeded", Class::Limit),
+        ] {
+            let server = MockServer::start().await;
+            let mut two = sandbox(
+                "active",
+                json!([{"replica": 0, "status": "running"},
+                       {"replica": 1, "status": "failed", "failure_reason": reason}]),
+            );
+            two["replicas"] = json!(2);
+            reads(&server, ID, vec![ok(two)]).await;
+            let f = wait_for(&server, ID, Duration::from_secs(10))
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(f.class, class, "{reason}");
+            assert!(
+                f.message.ends_with(&format!(
+                    "stop it with `hedra-cli sandbox stop --sandbox {ID}`."
+                )),
+                "{reason}: {}",
+                f.message
+            );
+        }
+        // An ended sandbox has nothing left to stop.
+        let server = MockServer::start().await;
+        let mut ended = sandbox("ended", one("stopped"));
+        ended["end_reason"] = json!("caller_stopped");
+        reads(&server, ID, vec![ok(ended)]).await;
+        let f = wait_for(&server, ID, Duration::from_secs(10))
+            .await
+            .err()
+            .unwrap();
+        assert!(!f.message.contains("sandbox stop"), "{}", f.message);
     }
 
     /// A wait whose reads never answered does not claim the sandbox is

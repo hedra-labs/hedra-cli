@@ -374,12 +374,14 @@ timeouts, 429s and 5xx answers, and prints each change on stderr.
 
 - It exits 0 once every replica runs.
 - It exits 13 when the sandbox stops, ends or fails first (`preempted` among the
-  reasons), or when `--timeout` passes, 15 minutes by default, while it is still
-  starting; 14 when no GPU was free for it (`no_capacity`); 17 when no read answered;
-  130 on Ctrl-C.
+  reasons), or when `--timeout` passes while it is still
+  starting; 14 when no GPU was free for it (`no_capacity`); 16 when a quota stopped it
+  (`quota_exceeded`); 17 when no read answered; 130 on Ctrl-C.
+- `--timeout` is 20 minutes by default: past the pool's 15-minute scheduling limit, so
+  a sandbox no machine was found for exits 14 rather than timing out.
 - The sandbox is left as it is whatever the wait comes to, and is billed while it runs:
-  the line names the `sandbox wait` that resumes the wait and the `sandbox stop` that
-  ends it.
+  the line names the `sandbox stop` that ends it, and on a timeout or Ctrl-C the
+  `sandbox wait` that resumes the wait.
 
 `running` means the container started, not that a server inside it is serving yet.
 

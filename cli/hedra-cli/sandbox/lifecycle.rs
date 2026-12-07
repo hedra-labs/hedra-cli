@@ -633,10 +633,22 @@ async fn wait_until(
                         last = Some(Box::new(answer.sandbox));
                     }
                     Readiness::Failed(failure) => {
+                        // Other replicas of a sandbox still up keep running,
+                        // and are billed, after one fails.
+                        let failure = match (waiter, &answer.sandbox.status) {
+                            (Waiter::Keeps, SandboxStatus::Active | SandboxStatus::Creating) => {
+                                failure.then(format!(
+                                    "The sandbox is left as it is, billed while it runs: stop it \
+                                     with `{}`.",
+                                    super::render::stop_command(&id)
+                                ))
+                            }
+                            _ => failure,
+                        };
                         return Err(WaitFailed {
                             failure,
                             last: Some(Box::new(answer.sandbox)),
-                        })
+                        });
                     }
                     Readiness::Starting => last = Some(Box::new(answer.sandbox)),
                 }
