@@ -60,6 +60,23 @@ fn within(limit: Duration, deadline: Instant) -> Duration {
     limit.min(deadline.saturating_duration_since(Instant::now()))
 }
 
+/// The shortest read a wait sends, so its last read, at its deadline, can
+/// still be answered.
+const LAST_READ: Duration = Duration::from_secs(2);
+/// The deadline of a wait whose budget an `Instant` cannot hold.
+const FOREVER: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+/// The next step for a sandbox someone stopped waiting on: it is left as it
+/// is, so it may still start, and is billed once it does.
+pub(crate) fn still_starting(id: &str) -> String {
+    format!(
+        "It is left as it is and may still start, billed once it runs: wait again with `{}`, \
+         or stop it with `{}`.",
+        super::render::wait_command(id),
+        super::render::stop_command(id)
+    )
+}
+
 /// A failed call in a few words, for a line that names the cause.
 pub(crate) fn describe(error: &CallError) -> String {
     match error {
@@ -100,11 +117,46 @@ pub(crate) async fn create(
     key: &str,
     timing: &Timing,
 ) -> Created {
-    let options = || RequestOptions {
+    create_with(&body.name, timing, || {
+        api.quiet.create(body, Some(idempotent(key)))
+    })
+    .await
+}
+
+/// [`create`] for a request body given as JSON, sent as given, so a field
+/// this build's types do not know still reaches the route.
+pub(crate) async fn create_json(
+    api: &Api,
+    body: &serde_json::Value,
+    name: &str,
+    key: &str,
+    timing: &Timing,
+) -> Created {
+    create_with(name, timing, || {
+        api.quiet.http_client.execute_request::<Sandbox>(
+            reqwest::Method::POST,
+            "sandboxes",
+            Some(body.clone()),
+            None,
+            Some(idempotent(key)),
+        )
+    })
+    .await
+}
+
+fn idempotent(key: &str) -> RequestOptions {
+    RequestOptions {
         additional_headers: [("Idempotency-Key".to_string(), key.to_string())].into(),
         ..Default::default()
-    };
-    let name = body.name.as_str();
+    }
+}
+
+/// The loop under [`create`] and [`create_json`]: `send` makes one attempt.
+async fn create_with<F, Fut>(name: &str, timing: &Timing, send: F) -> Created
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Result<Sandbox, hedra_cli_sdk::ApiError>>,
+{
     let deadline = Instant::now() + timing.create_loop;
     let mut limited = Duration::ZERO;
     // Whether an earlier attempt may have created the sandbox unanswered.
@@ -120,16 +172,11 @@ pub(crate) async fn create(
     };
     let mut backoff = ROUTE_BACKOFF;
     loop {
-        let error = match attempt(
-            timing.create_attempt,
-            api.quiet.create(body, Some(options())),
-        )
-        .await
-        {
+        let error = match attempt(timing.create_attempt, send()).await {
             Ok(sandbox) => return Created::Sandbox(Box::new(sandbox)),
             Err(e) => e,
         };
-        let subject = Some(body.name.as_str());
+        let subject = Some(name);
         let wait = match &error {
             CallError::Http(e) if e.is(409, "ALREADY_IN_PROGRESS") => {
                 retry_wait(&error, backoff.wait())
@@ -280,7 +327,7 @@ pub(crate) fn readiness(s: &Sandbox, waiter: Waiter) -> Readiness {
     };
     let needed = match waiter {
         Waiter::Reader(_) | Waiter::Restart(_) => 1,
-        Waiter::Stops => s.replicas.max(1),
+        Waiter::Stops | Waiter::Keeps => s.replicas.max(1),
     };
     if let Some(failed) = instances
         .iter()
@@ -289,16 +336,22 @@ pub(crate) fn readiness(s: &Sandbox, waiter: Waiter) -> Readiness {
         let reason = failed.failure_reason.as_ref();
         let class = match reason {
             Some(SandboxFailureReason::NoCapacity) => {
-                return Readiness::Failed(Failure::new(
-                    Class::NoCapacity,
-                    match s.gpu.as_deref() {
-                        Some(gpu) => format!(
-                            "No `{gpu}` is free right now. Run `{}`.",
-                            super::render::GPUS_COMMAND
-                        ),
-                        None => "No capacity is free for it right now.".to_string(),
-                    },
-                ))
+                let free = match s.gpu.as_deref() {
+                    Some(gpu) => format!(
+                        "No `{gpu}` is free right now. Run `{}`.",
+                        super::render::GPUS_COMMAND
+                    ),
+                    None => "No capacity is free for it right now.".to_string(),
+                };
+                // A script reads the API's reason from the line it is given.
+                let line = match waiter {
+                    Waiter::Keeps => format!(
+                        "Replica {} of `{name}` failed to start: no_capacity. {free}",
+                        failed.replica
+                    ),
+                    _ => free,
+                };
+                return Readiness::Failed(Failure::new(Class::NoCapacity, line));
             }
             Some(SandboxFailureReason::QuotaExceeded) => Class::Limit,
             _ => Class::NotReady,
@@ -361,6 +414,9 @@ pub(crate) enum Waiter {
     Stops,
     /// `restart`, waiting for the one replica it restarted to run again.
     Restart(i64),
+    /// `wait` and `create --wait`, waiting for every replica to run and
+    /// leaving the sandbox as it is whatever the wait comes to.
+    Keeps,
 }
 
 impl Waiter {
@@ -368,7 +424,7 @@ impl Waiter {
     fn replica(self) -> Option<i64> {
         match self {
             Waiter::Reader(replica) | Waiter::Restart(replica) => Some(replica),
-            Waiter::Stops => None,
+            Waiter::Stops | Waiter::Keeps => None,
         }
     }
 }
@@ -411,6 +467,32 @@ pub(crate) async fn wait_ready_or_last(
     wait_until(api, id, name, started, timing, waiter, &mut |_| true, say)
         .await
         .map(|a| a.sandbox)
+}
+
+/// Polls `GET /sandboxes/{id}` until every replica runs and none is
+/// restarting, or the sandbox cannot get there, passing each change once to
+/// `say`; the sandbox is left as it is either way. `id` may be a name, which
+/// the first read resolves. The budget counts from `started`.
+pub(crate) async fn wait_running(
+    api: &Api,
+    id: &str,
+    name: &str,
+    started: Instant,
+    timing: &Timing,
+    say: &mut dyn FnMut(&str),
+) -> Result<Answer, Failure> {
+    wait_until(
+        api,
+        id,
+        name,
+        started,
+        timing,
+        Waiter::Keeps,
+        &mut |_| true,
+        say,
+    )
+    .await
+    .map_err(|w| w.failure)
 }
 
 /// Whether `s` lists `replica` with `restarting: true`. v3 marks an
@@ -485,16 +567,25 @@ async fn wait_until(
     gate: &mut dyn FnMut(&Answer) -> bool,
     say: &mut dyn FnMut(&str),
 ) -> Result<Answer, WaitFailed> {
-    let deadline = started + timing.ready_budget;
+    let deadline = started
+        .checked_add(timing.ready_budget)
+        .unwrap_or_else(|| started + FOREVER);
+    // A name is read once, then the id it answered: a later sandbox given
+    // the same name is never waited on in its place.
+    let mut id = id.to_string();
     let mut last: Option<Box<Sandbox>> = None;
     let mut last_line = String::new();
     let mut last_elapsed = Instant::now();
     // The last read was ready but the gate held it: a restart not seen yet.
     let mut held = false;
+    // Why the last read failed, while none has succeeded.
+    let mut unread: Option<String> = None;
     loop {
         let poll = Instant::now();
-        match api.read(id, ATTEMPT).await {
+        let limit = within(ATTEMPT, deadline).max(LAST_READ);
+        match api.read(&id, limit).await {
             Ok(answer) => {
+                id.clone_from(&answer.sandbox.id);
                 let line = progress(&answer);
                 if line != last_line {
                     say(&escape_controls(&line));
@@ -512,6 +603,16 @@ async fn wait_until(
                     {
                         Readiness::Starting
                     }
+                    (Readiness::Ready, Waiter::Keeps)
+                        if answer
+                            .sandbox
+                            .instances
+                            .iter()
+                            .flatten()
+                            .any(|i| i.restarting == Some(true)) =>
+                    {
+                        Readiness::Starting
+                    }
                     (r, _) => r,
                 };
                 match readiness {
@@ -522,6 +623,7 @@ async fn wait_until(
                                 "{} is running again, {took} after the restart.",
                                 super::stream::subject(name, replica)
                             ),
+                            Waiter::Keeps => format!("`{name}` is running, after {took}."),
                             _ => format!("`{name}` is ready, {took} after the create."),
                         });
                         return Ok(answer);
@@ -541,10 +643,13 @@ async fn wait_until(
             }
             Err(e) => match &e {
                 CallError::Http(h) if h.status == 429 => {
-                    tokio::time::sleep(retry_wait(&e, timing.slow_poll)).await;
+                    unread = Some(describe(&e));
+                    tokio::time::sleep(within(retry_wait(&e, timing.slow_poll), deadline)).await;
                 }
-                CallError::Http(h) if h.status == 408 || h.status >= 500 => {}
-                CallError::Transport(_) | CallError::Timeout => {}
+                CallError::Http(h) if h.status == 408 || h.status >= 500 => {
+                    unread = Some(describe(&e));
+                }
+                CallError::Transport(_) | CallError::Timeout => unread = Some(describe(&e)),
                 // The read's own failure; an earlier read is stale beside it.
                 _ => {
                     return Err(WaitFailed {
@@ -556,30 +661,46 @@ async fn wait_until(
         }
         if Instant::now() >= deadline {
             let took = human_duration(started.elapsed().as_secs() as i64);
-            let failure = match waiter {
-                // Running all along, as far as the reads showed: whether it
-                // restarted is unknown, as after a request with no answer.
-                Waiter::Restart(replica) if held => Failure::new(
+            let failure = match (&last, unread.take()) {
+                // No read answered: the sandbox's state is unknown.
+                (None, Some(cause)) => Failure::new(
                     Class::Unavailable,
-                    format!(
-                        "{} reads running, but hedra-cli did not see it restart in {took}. \
+                    format!("Could not read `{name}` in {took} ({cause})."),
+                )
+                .then(format!(
+                    "Check on it with `{}`.",
+                    super::render::get_command(&id)
+                )),
+                _ => match waiter {
+                    // Running all along, as far as the reads showed: whether it
+                    // restarted is unknown, as after a request with no answer.
+                    Waiter::Restart(replica) if held => Failure::new(
+                        Class::Unavailable,
+                        format!(
+                            "{} reads running, but hedra-cli did not see it restart in {took}. \
                          Check on it with `{}`.",
-                        super::stream::subject(name, replica),
-                        super::render::get_command(id)
+                            super::stream::subject(name, replica),
+                            super::render::get_command(&id)
+                        ),
                     ),
-                ),
-                Waiter::Reader(replica) | Waiter::Restart(replica) => Failure::new(
-                    Class::NotReady,
-                    format!(
-                        "{} is still starting after {took}. Check on it with `{}`.",
-                        super::stream::subject(name, replica),
-                        super::render::get_command(id)
+                    Waiter::Reader(replica) | Waiter::Restart(replica) => Failure::new(
+                        Class::NotReady,
+                        format!(
+                            "{} is still starting after {took}. Check on it with `{}`.",
+                            super::stream::subject(name, replica),
+                            super::render::get_command(&id)
+                        ),
                     ),
-                ),
-                Waiter::Stops => Failure::new(
-                    Class::NotReady,
-                    format!("`{name}` is still starting after {took}."),
-                ),
+                    Waiter::Stops => Failure::new(
+                        Class::NotReady,
+                        format!("`{name}` is still starting after {took}."),
+                    ),
+                    Waiter::Keeps => Failure::new(
+                        Class::NotReady,
+                        format!("`{name}` is still starting after {took}."),
+                    )
+                    .then(still_starting(&id)),
+                },
             };
             return Err(WaitFailed { failure, last });
         }

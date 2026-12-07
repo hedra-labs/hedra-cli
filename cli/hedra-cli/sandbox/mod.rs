@@ -1,9 +1,10 @@
 //! The sandbox stream verbs: `exec`, `shell` (and `shell --gpu`), `logs`,
 //! `attach`, `cp` and `port-forward`, which hold a stream open to the sandbox
-//! through the broker; and `restart`, which restarts one replica and waits
-//! for it to run again. Each is grafted into the generated `sandbox` group
-//! beside the generated control commands (`ls`, `get`, `create`, `stop`, …),
-//! which this module does not touch.
+//! through the broker; `restart`, which restarts one replica and waits for it
+//! to run again; and `wait`, which waits for a sandbox to run. Each is grafted
+//! into the generated `sandbox` group beside the generated control commands
+//! (`ls`, `get`, `create`, `stop`, …). Of those, only `create` is touched:
+//! `create --wait` is grafted over it on a command line that asks for it.
 
 mod api;
 mod cp;
@@ -17,6 +18,7 @@ mod names;
 mod render;
 mod restart;
 mod stream;
+mod wait;
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -77,7 +79,175 @@ pub(crate) fn commands() -> Vec<(Command, fern_cli_sdk::app::CliCommandHandler)>
             restart_command(),
             Box::new(|m, ctx| dispatch("restart", m, ctx)),
         ),
+        (wait_command(), Box::new(|m, ctx| dispatch("wait", m, ctx))),
     ]
+}
+
+/// `--timeout` for `wait` and `create --wait`.
+fn timeout_arg() -> Arg {
+    Arg::new("timeout")
+        .long("timeout")
+        .value_name("DURATION")
+        .help(
+            "How long to wait: whole seconds, or a number with s, m, h or d, at most 7d; 15m by \
+             default, the pool's scheduling limit. 0 reads the sandbox once",
+        )
+}
+
+/// What `wait` and `create --wait` exit with, and what they leave behind.
+const WAIT_OUTCOMES: &str = "\
+Exits 0 once every replica is running and none is restarting, printing the \
+sandbox as `get` does. Exits 13 when the sandbox stops or fails first, or \
+--timeout passes while it is still starting; 14 when no GPU was free for it \
+(no_capacity); 130 on Ctrl-C. The sandbox is left as it is either way: a wait \
+that ends early neither stops it nor restarts it, and it is billed while it \
+runs.";
+
+fn wait_command() -> Command {
+    Command::new("wait")
+        .about("Wait until every replica of a sandbox is running")
+        .long_about(format!(
+            "Wait until every replica of a sandbox is running, reading it every 2 seconds for a \
+             minute, then every 5, and riding out the API's transient errors.\n\n{WAIT_OUTCOMES}"
+        ))
+        .after_long_help(EXIT_CODES)
+        .arg(sandbox_arg())
+        .arg(timeout_arg())
+}
+
+/// The generated command tree, built from the embedded spec as the runtime
+/// builds it, without the root's own flags.
+fn generated_cli() -> Option<Command> {
+    let doc =
+        fern_cli_sdk::openapi::load_openapi_spec(include_str!("../openapi0.json"), "hedra-cli")
+            .ok()?;
+    Some(fern_cli_sdk::openapi::commands::build_cli(&doc))
+}
+
+/// The generated `sandbox create`.
+fn generated_create() -> Option<Command> {
+    generated_cli()?
+        .find_subcommand(GROUP)?
+        .find_subcommand("create")
+        .cloned()
+}
+
+/// The generated create's flags `create --wait` takes: the body, and the
+/// key the create retries under.
+const CREATE_WAIT_TAKES: [&str; 2] = ["json", "idempotency-key"];
+
+/// The generated `sandbox create` with `--wait` and `--timeout`, and its
+/// handler, when `args`, the whole command line, is a `sandbox create` that
+/// names either flag or asks for help. Any other create runs the generated
+/// command as it is, every flag of it.
+pub(crate) fn create_with_wait(
+    args: &[String],
+) -> Option<(Command, fern_cli_sdk::app::CliCommandHandler)> {
+    let help = |a: &String| a == "-h" || a == "--help";
+    let asked = args
+        .iter()
+        .skip(1)
+        .any(|a| a == "--wait" || a == "--timeout" || a.starts_with("--timeout=") || help(a));
+    if !asked {
+        return None;
+    }
+    // The root's own flags, which the generated tree does not declare: an
+    // unknown one would end the probe's parse before the subcommands.
+    let mut probe = generated_cli()?.ignore_errors(true);
+    for flag in ["human", "schema", "spec", "spec-raw", "debug"] {
+        probe = probe.arg(
+            Arg::new(flag)
+                .long(flag)
+                .action(ArgAction::SetTrue)
+                .global(true),
+        );
+    }
+    let probe = probe.arg(
+        Arg::new("spec-version")
+            .long("spec-version")
+            .num_args(1)
+            .global(true),
+    );
+    let unhelped = args.iter().filter(|a| !help(a));
+    let matches = probe.try_get_matches_from(unhelped).ok()?;
+    let (group, sub) = matches.subcommand()?;
+    if group != GROUP || sub.subcommand_name() != Some("create") {
+        return None;
+    }
+    let generated = generated_create()?;
+    let command = generated
+        .after_long_help(format!(
+            "With --wait, the body is given as --json, and the create is retried under one \
+             Idempotency-Key, as `sandbox shell --image` retries it.\n\n{WAIT_OUTCOMES}\n\n{EXIT_CODES}"
+        ))
+        .arg(
+            Arg::new("wait")
+                .long("wait")
+                .action(ArgAction::SetTrue)
+                .help(
+                    "Once Hedra answers the create, wait until every replica is running, as \
+                     `hedra-cli sandbox wait` does; the request body is given as --json",
+                ),
+        )
+        .arg(timeout_arg().requires("wait"));
+    Some((command, Box::new(|m, ctx| dispatch("create", m, ctx))))
+}
+
+/// `create --wait`'s request: the body, the sandbox's name, the
+/// `Idempotency-Key` and the timeout. Every other generated flag is
+/// refused, as the body is given whole.
+fn create_wait_args(
+    m: &ArgMatches,
+) -> Result<(serde_json::Value, String, String, std::time::Duration), Failure> {
+    if !m.get_flag("wait") {
+        return Err(Failure::rejected(
+            "Add --wait, or leave out -h, to create the sandbox.",
+        ));
+    }
+    let generated = generated_create()
+        .ok_or_else(|| Failure::new(Class::Internal, "The embedded spec has no sandbox create."))?;
+    let given: Vec<String> = generated
+        .get_arguments()
+        .filter(|a| {
+            m.value_source(a.get_id().as_str()) == Some(clap::parser::ValueSource::CommandLine)
+        })
+        .filter_map(|a| a.get_long())
+        .filter(|long| !CREATE_WAIT_TAKES.contains(long))
+        .map(|long| format!("--{long}"))
+        .collect();
+    if !given.is_empty() {
+        return Err(Failure::rejected(format!(
+            "--wait takes the request body as --json alone; move {} into it.",
+            given.join(", ")
+        )));
+    }
+    let arg = |long: &str| {
+        generated
+            .get_arguments()
+            .find(|a| a.get_long() == Some(long))
+            .and_then(|a| m.get_one::<String>(a.get_id().as_str()))
+            .cloned()
+    };
+    if arg("json").is_none() {
+        return Err(Failure::rejected(
+            "--wait takes the request body as --json, or --json - to read it from stdin.",
+        ));
+    }
+    let raw = fern_cli_sdk::cli_args::resolve_body_json(m)
+        .map_err(|e| Failure::rejected(error::escape_controls(&e.to_string())))?
+        .unwrap_or_default();
+    let (body, name) = wait::create_body(&raw)?;
+    let key = arg("idempotency-key").unwrap_or_else(lifecycle::idempotency_key);
+    let timeout = timeout(m)?;
+    Ok((body, name, key, timeout))
+}
+
+/// `--timeout`, or its default.
+fn timeout(m: &ArgMatches) -> Result<std::time::Duration, Failure> {
+    match m.get_one::<String>("timeout") {
+        Some(raw) => wait::parse_timeout(raw),
+        None => Ok(wait::DEFAULT_TIMEOUT),
+    }
 }
 
 fn sandbox_arg() -> Arg {
@@ -403,6 +573,35 @@ fn dispatch(verb: &str, m: &ArgMatches, ctx: &dyn std::any::Any) -> Result<(), C
                 fail(f, code);
             }
         },
+        "wait" => match target(m)
+            .and_then(|t| timeout(m).map(|d| (t, d)))
+            .and_then(|(t, d)| output_pipeline(m).map(|p| (t, d, p)))
+        {
+            Ok((t, timeout, pipeline)) => unwinding(json_errors, || {
+                run_async(wait::run(&api, &t, timeout, json_errors, &pipeline))
+            }),
+            Err(f) => {
+                let code = f.class.code();
+                fail(f, code);
+            }
+        },
+        "create" => match create_wait_args(m).and_then(|a| output_pipeline(m).map(|p| (a, p))) {
+            Ok(((body, name, key, timeout), pipeline)) => unwinding(json_errors, || {
+                run_async(wait::run_create(
+                    &api,
+                    &body,
+                    &name,
+                    &key,
+                    timeout,
+                    json_errors,
+                    &pipeline,
+                ))
+            }),
+            Err(f) => {
+                let code = f.class.code();
+                fail(f, code);
+            }
+        },
         "cp" => {
             let arg = |n: &str| m.get_one::<std::ffi::OsString>(n).expect("required");
             match stream::transport_config(ctx.http_config()) {
@@ -542,7 +741,14 @@ fn dry_run(verb: &str, m: &ArgMatches) -> Result<(), Failure> {
     if verb == "port-forward" {
         forward::parse_ports(m.get_one::<String>("ports").expect("required"))?;
     }
-    if verb == "restart" {
+    if verb == "restart" || verb == "wait" {
+        output_pipeline(m)?;
+    }
+    if verb == "wait" {
+        timeout(m)?;
+    }
+    if verb == "create" {
+        create_wait_args(m)?;
         output_pipeline(m)?;
     }
     eprintln!("Sent no request (--dry-run).");
@@ -838,7 +1044,7 @@ mod tests {
 
     /// The verbs this module grafts into the generated group, in
     /// [`commands`]'s order.
-    const VERBS: [&str; 7] = [
+    const VERBS: [&str; 8] = [
         "exec",
         "shell",
         "logs",
@@ -846,6 +1052,7 @@ mod tests {
         "cp",
         "port-forward",
         "restart",
+        "wait",
     ];
 
     /// `SSL_CERT_FILE` feeds the trust store the client is built with, so a

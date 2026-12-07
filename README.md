@@ -308,7 +308,8 @@ would make the selected workspace not the one actually used.
 GPU sandboxes. The control commands (`create`, `update`, `ls`, `get`,
 `stop`, `gpus`, `quota`, `events`, `secrets`, …) come from the API spec; [reference.md](reference.md) lists their
 flags. The verbs below are hand-written. Each stream verb keeps a stream open to the
-sandbox through the sandbox broker, and `restart` waits for the replica it restarts.
+sandbox through the sandbox broker, `restart` waits for the replica it restarts, and
+`wait` waits for a sandbox to run.
 `SANDBOX` is a name or a `sandbox_` id.
 
 | Command | Description |
@@ -321,6 +322,7 @@ sandbox through the sandbox broker, and `restart` waits for the replica it resta
 | `hedra-cli sandbox cp <SRC> <DST>` | Copy files in or out; one side is `<SANDBOX>:<PATH>` |
 | `hedra-cli sandbox port-forward <SANDBOX> <LOCAL:REMOTE>` | Forward a local port to a port in the sandbox until Ctrl-C |
 | `hedra-cli sandbox restart <SANDBOX> [--replica N] [--no-wait]` | Restart one replica in place and wait for it to run again |
+| `hedra-cli sandbox wait <SANDBOX> [--timeout DURATION]` | Wait until every replica is running |
 
 Each verb's `--help` lists its exit codes.
 
@@ -352,6 +354,34 @@ hedra-cli sandbox update --sandbox train --ttl-ends-at null
 ```
 
 `sandbox shell --image` keeps its own end time, `--max-duration`, 24 hours by default.
+
+#### Waiting for a sandbox to run
+
+`hedra-cli sandbox wait <SANDBOX>` waits until every replica is `running` and none is
+`restarting`, then prints the sandbox on stdout as `sandbox get` prints it, `--format`,
+`--query` and `--quiet` included. `sandbox create --json <BODY> --wait` creates the
+sandbox and runs the same wait once Hedra answers the create; with `--wait` the request
+body is given whole as `--json` (`--json -` reads it from stdin), and the create is
+retried under one `Idempotency-Key` as `sandbox shell --image` retries it.
+
+```bash
+hedra-cli sandbox create --json "$(cat create.json)" --wait
+hedra-cli sandbox wait train --timeout 30m
+```
+
+The wait reads the sandbox every 2 seconds for a minute, then every 5, rides out
+timeouts, 429s and 5xx answers, and prints each change on stderr.
+
+- It exits 0 once every replica runs.
+- It exits 13 when the sandbox stops, ends or fails first (`preempted` among the
+  reasons), or when `--timeout` passes, 15 minutes by default, while it is still
+  starting; 14 when no GPU was free for it (`no_capacity`); 17 when no read answered;
+  130 on Ctrl-C.
+- The sandbox is left as it is whatever the wait comes to, and is billed while it runs:
+  the line names the `sandbox wait` that resumes the wait and the `sandbox stop` that
+  ends it.
+
+`running` means the container started, not that a server inside it is serving yet.
 
 #### Restarting a replica
 

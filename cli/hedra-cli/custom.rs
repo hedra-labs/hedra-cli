@@ -129,6 +129,12 @@ fn configure(app: CliApp) -> CliApp {
     for (command, handler) in sandbox::commands() {
         app = app.command_under(&[sandbox::GROUP], command, handler);
     }
+    let args: Vec<String> = std::env::args_os()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    if let Some((command, handler)) = sandbox::create_with_wait(&args) {
+        app = app.command_under(&[sandbox::GROUP], command, handler);
+    }
 
     if resolve_format_from_argv() != OutputFormat::Table {
         return app;

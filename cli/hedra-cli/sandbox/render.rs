@@ -1,7 +1,11 @@
 //! Text the stream verbs print about a sandbox: why it ended, how long a
-//! wait took, and the generated commands that inspect or stop it.
+//! wait took, the generated commands that inspect or stop it, and the
+//! sandbox itself on stdout.
 
+use fern_cli_sdk::formatter::{FormatError, OutputFormat, OutputPipeline};
 use hedra_cli_sdk::api::Sandbox;
+
+use super::error::{Class, Failure};
 
 /// "2h 5m", "40s", "3d 4h": the two largest units.
 pub(crate) fn human_duration(seconds: i64) -> String {
@@ -40,6 +44,11 @@ pub(crate) fn stop_command(sandbox: &str) -> String {
 pub(crate) const GPUS_COMMAND: &str = "hedra-cli sandbox gpus";
 /// The generated command that lists the workspace's sandboxes.
 pub(crate) const LS_COMMAND: &str = "hedra-cli sandbox ls";
+
+/// The command that waits for `sandbox`, a name or an id, to run.
+pub(crate) fn wait_command(sandbox: &str) -> String {
+    format!("hedra-cli sandbox wait {sandbox}")
+}
 
 /// The generated command that reads `sandbox`, a name or an id.
 pub(crate) fn get_command(sandbox: &str) -> String {
@@ -92,6 +101,38 @@ pub(crate) fn parse_duration(raw: &str) -> Result<i64, String> {
     };
     n.checked_mul(scale)
         .ok_or_else(|| format!("`{raw}` is too long"))
+}
+
+/// The sandbox on stdout as the generated sandbox commands print it: a
+/// table de-hijacked (`views.rs`), every other format as the API answered,
+/// and `--query` and `--quiet` applied.
+pub(crate) async fn print(
+    value: serde_json::Value,
+    pipeline: &OutputPipeline,
+    json_errors: bool,
+) -> i32 {
+    let value = match pipeline.format {
+        OutputFormat::Table => super::super::views::dehijack(value),
+        _ => value,
+    };
+    let mut out = std::io::stdout().lock();
+    let written = pipeline
+        .emit(&mut out, &value, false, true)
+        .and_then(|()| std::io::Write::flush(&mut out).map_err(FormatError::Io));
+    match written {
+        Ok(()) => 0,
+        Err(FormatError::Io(e)) if e.kind() == std::io::ErrorKind::BrokenPipe => {
+            super::stream::die_by_sigpipe()
+        }
+        Err(e) => {
+            let f = Failure::new(
+                Class::OutputFailed,
+                format!("Could not write the output: {e}."),
+            );
+            f.say(json_errors).await;
+            f.class.code()
+        }
+    }
 }
 
 #[cfg(test)]
