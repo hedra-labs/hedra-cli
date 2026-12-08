@@ -378,7 +378,12 @@ timeouts, 429s and 5xx answers, and prints each change on stderr.
   starting; 14 when no GPU was free for it (`no_capacity`); 16 when a quota stopped it
   (`quota_exceeded`); 17 when no read answered; 130 on Ctrl-C.
 - `--timeout` is 20 minutes by default: past the pool's 15-minute scheduling limit, so
-  a sandbox no machine was found for exits 14 rather than timing out.
+  a sandbox no machine was found for exits 14 rather than timing out. With
+  `create --wait` it counts from Hedra's answer to the create, which is retried for up
+  to 5 minutes first.
+- A create that may or may not have happened, or that Ctrl-C ended, names the
+  `Idempotency-Key` it was sent under: the same `create --wait` with
+  `--idempotency-key <KEY>` answers the sandbox it made rather than creating another.
 - The sandbox is left as it is whatever the wait comes to, and is billed while it runs:
   the line names the `sandbox stop` that ends it, and on a timeout or Ctrl-C the
   `sandbox wait` that resumes the wait.

@@ -136,11 +136,14 @@ pub(crate) async fn wait(
     signals: &mut impl NextSig,
     say: &mut dyn FnMut(&str),
 ) -> Result<Answer, Failure> {
-    let waited = lifecycle::wait_running(api, id, name, Instant::now(), timing, say);
-    tokio::select! {
-        outcome = waited => outcome,
-        sig = signals.next_sig() => Err(stopped_waiting(sig, id, name)),
-    }
+    let resolved = std::sync::Mutex::new(id.to_string());
+    let waited = lifecycle::wait_running(api, id, name, Instant::now(), timing, &resolved, say);
+    let sig = tokio::select! {
+        outcome = waited => return outcome,
+        sig = signals.next_sig() => sig,
+    };
+    let id = resolved.into_inner().unwrap_or_else(|e| e.into_inner());
+    Err(stopped_waiting(sig, &id, name))
 }
 
 /// Creates the sandbox, retrying as `shell --image` does under one key,
@@ -160,14 +163,16 @@ pub(crate) async fn create_and_wait(
     let sandbox = tokio::select! {
         created = created => match created {
             Created::Sandbox(s) => s,
-            Created::Refused(f) | Created::Unknown(f) => return Err(f),
+            Created::Refused(f) => return Err(f),
+            Created::Unknown(f) => return Err(f.then(same_key(key))),
         },
         sig = signals.next_sig() => {
             return Err(Failure::new(
                 sig.class(),
                 format!("Stopped before Hedra answered the create of `{name}`."),
             )
-            .then(lifecycle::may_exist(name)))
+            .then(lifecycle::may_exist(name))
+            .then(same_key(key)))
         }
     };
     say(&format!(
@@ -175,6 +180,15 @@ pub(crate) async fn create_and_wait(
         sandbox.name, sandbox.id
     ));
     wait(api, &sandbox.id, &sandbox.name, timing, signals, say).await
+}
+
+/// How to settle a create whose outcome is unknown: the same request under
+/// the same key answers the sandbox it made, if it made one, and waits.
+fn same_key(key: &str) -> String {
+    format!(
+        "To wait for it without creating a second, run the same `sandbox create --wait` \
+         with `--idempotency-key {key}`."
+    )
 }
 
 /// A wait a signal ended: the sandbox is left as it is.
@@ -552,6 +566,68 @@ mod tests {
         assert!(!f.message.contains("sandbox stop"), "{}", f.message);
     }
 
+    /// A 429's `retry_after` is cut to the time left, so it cannot hold the
+    /// wait past its timeout.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_429s_retry_after_does_not_outlast_the_timeout() {
+        let server = MockServer::start().await;
+        reads(
+            &server,
+            ID,
+            vec![
+                ok(sandbox("active", one("starting"))),
+                ResponseTemplate::new(429).set_body_json(json!({
+                    "error": {"code": "RATE_LIMITED", "message": "m", "retry_after": 30}
+                })),
+            ],
+        )
+        .await;
+        let started = Instant::now();
+        let f = wait_for(&server, ID, Duration::from_millis(500))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(f.class, Class::NotReady);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Ctrl-C during a wait on a name names the id the reads resolved, which
+    /// a later sandbox given the same name cannot take.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ctrl_c_during_a_wait_on_a_name_names_the_id() {
+        let server = MockServer::start().await;
+        reads(
+            &server,
+            "train",
+            vec![ok(sandbox("active", one("starting")))],
+        )
+        .await;
+        reads(&server, ID, vec![ok(sandbox("active", one("starting")))]).await;
+        let api = Api::for_tests(&server.uri());
+        let f = wait(
+            &api,
+            "train",
+            "train",
+            &short(Duration::from_secs(30)),
+            &mut After(Duration::from_millis(300), Sig::Term),
+            &mut |_| {},
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(f.class, Class::Terminated);
+        assert!(
+            f.message
+                .contains(&format!("`hedra-cli sandbox stop --sandbox {ID}`")),
+            "{}",
+            f.message
+        );
+    }
+
     /// A wait whose reads never answered does not claim the sandbox is
     /// still starting: its state is unknown, and the line names the cause.
     #[tokio::test(flavor = "multi_thread")]
@@ -852,6 +928,7 @@ mod tests {
         .unwrap();
         assert_eq!(f.class, Class::Interrupted);
         assert!(f.message.contains("It may exist"), "{}", f.message);
+        assert!(f.message.contains("--idempotency-key k`"), "{}", f.message);
     }
 
     #[test]

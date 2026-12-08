@@ -472,13 +472,15 @@ pub(crate) async fn wait_ready_or_last(
 /// Polls `GET /sandboxes/{id}` until every replica runs and none is
 /// restarting, or the sandbox cannot get there, passing each change once to
 /// `say`; the sandbox is left as it is either way. `id` may be a name, which
-/// the first read resolves. The budget counts from `started`.
+/// the first read resolves into `resolved`. The budget counts from
+/// `started`.
 pub(crate) async fn wait_running(
     api: &Api,
     id: &str,
     name: &str,
     started: Instant,
     timing: &Timing,
+    resolved: &std::sync::Mutex<String>,
     say: &mut dyn FnMut(&str),
 ) -> Result<Answer, Failure> {
     wait_until(
@@ -488,7 +490,12 @@ pub(crate) async fn wait_running(
         started,
         timing,
         Waiter::Keeps,
-        &mut |_| true,
+        &mut |a| {
+            if let Ok(mut resolved) = resolved.lock() {
+                resolved.clone_from(&a.sandbox.id);
+            }
+            true
+        },
         say,
     )
     .await
