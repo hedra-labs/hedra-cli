@@ -47,7 +47,8 @@
 //!
 //! 1. [`dehijack`] rewrites arrays so `extract_items` cannot grab them,
 //!    which restores every dropped field. It deliberately leaves genuine
-//!    list envelopes alone so `keys list` and friends keep their table.
+//!    list envelopes alone so `log-drains list-log-drains` and friends keep
+//!    their table.
 //! 2. [`jobs`] additionally reshapes the job envelopes for human reading:
 //!    humanised cost and duration, the error envelope surfaced, and
 //!    follow-up commands after a submit.
@@ -1250,10 +1251,10 @@ mod tests {
 
     #[test]
     fn genuine_list_envelopes_are_left_alone() {
-        // `keys list` is the shape the heuristic was written for; its
-        // array table is correct and must survive.
+        // `log-drains list-log-drains` returns the list envelope that the
+        // heuristic targets; its array table is correct and must survive.
         let list = json!({
-            "data": [{"key_id": "key_a", "name": "ci"}],
+            "data": [{"id": "ld_a", "name": "siem"}],
             "next_cursor": Value::Null
         });
         assert_eq!(dehijack(list.clone()), list);
