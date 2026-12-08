@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use fern_cli_sdk::formatter::{FormatError, OutputFormat, OutputPipeline};
+use fern_cli_sdk::formatter::OutputPipeline;
 use hedra_cli_sdk::api::SandboxStatus;
 use tokio::time::Instant;
 
@@ -12,6 +12,7 @@ use super::api::{Answer, Api, CallError, ATTEMPT};
 use super::error::{Class, Failure, SANDBOXES_NOT_AVAILABLE, SANDBOX_NOT_FOUND};
 use super::lifecycle::{self, retry_wait, Timing, WaitFailed, ROUTE_BACKOFF};
 use super::names::{self, Target};
+use super::render;
 use super::stream;
 
 /// The request's and the wait's timings, as parameters so tests can shorten
@@ -60,36 +61,8 @@ pub(crate) async fn run(
     )
     .await;
     match outcome {
-        Ok(answer) => print(answer.raw, pipeline, json_errors).await,
+        Ok(answer) => render::print(answer.raw, pipeline, json_errors).await,
         Err(f) => {
-            f.say(json_errors).await;
-            f.class.code()
-        }
-    }
-}
-
-/// The sandbox on stdout as the generated sandbox commands print it: a
-/// table de-hijacked (`views.rs`), every other format as the API answered,
-/// and `--query` and `--quiet` applied.
-async fn print(value: serde_json::Value, pipeline: &OutputPipeline, json_errors: bool) -> i32 {
-    let value = match pipeline.format {
-        OutputFormat::Table => super::super::views::dehijack(value),
-        _ => value,
-    };
-    let mut out = std::io::stdout().lock();
-    let written = pipeline
-        .emit(&mut out, &value, false, true)
-        .and_then(|()| std::io::Write::flush(&mut out).map_err(FormatError::Io));
-    match written {
-        Ok(()) => 0,
-        Err(FormatError::Io(e)) if e.kind() == std::io::ErrorKind::BrokenPipe => {
-            stream::die_by_sigpipe()
-        }
-        Err(e) => {
-            let f = Failure::new(
-                Class::OutputFailed,
-                format!("Could not write the output: {e}."),
-            );
             f.say(json_errors).await;
             f.class.code()
         }
