@@ -123,6 +123,13 @@ async fn wait_past_its_timeout_exits_13_and_leaves_the_sandbox() {
     );
 }
 
+/// Ended as the API ends a sandbox whose only instance failed.
+fn ended_with(reason: &str) -> Value {
+    let mut ended = train("ended", failed(reason));
+    ended["end_reason"] = json!("instance_failed");
+    ended
+}
+
 #[tokio::test]
 async fn each_terminal_state_exits_with_its_class() {
     let mut ended = train("ended", failed("preempted"));
@@ -139,6 +146,16 @@ async fn each_terminal_state_exits_with_its_class() {
             "failed to start: preempted.",
         ),
         (ended, 13, "stopped before it was ready: preempted."),
+        (
+            ended_with("no_capacity"),
+            14,
+            "stopped before it was ready: instance_failed (no_capacity).",
+        ),
+        (
+            ended_with("quota_exceeded"),
+            16,
+            "stopped before it was ready: instance_failed (quota_exceeded).",
+        ),
     ] {
         let server = server(vec![train("active", one("starting")), last]).await;
         let run = Run::new(&server);

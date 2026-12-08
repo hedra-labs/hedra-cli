@@ -312,8 +312,21 @@ pub(crate) fn readiness(s: &Sandbox, waiter: Waiter) -> Readiness {
         }
         SandboxStatus::Stopping | SandboxStatus::Ended => {
             let reason = stop_reason(s).unwrap_or_else(|| "no reason given".to_string());
+            // A sandbox whose only instance failed ends at once, so its end
+            // is often the first read of the failure: the instance's reason
+            // still sets the class.
+            let class = match s
+                .instances
+                .iter()
+                .flatten()
+                .find_map(|i| i.failure_reason.as_ref())
+            {
+                Some(SandboxFailureReason::NoCapacity) => Class::NoCapacity,
+                Some(SandboxFailureReason::QuotaExceeded) => Class::Limit,
+                _ => Class::NotReady,
+            };
             return Readiness::Failed(Failure::new(
-                Class::NotReady,
+                class,
                 format!("`{name}` stopped before it was ready: {reason}."),
             ));
         }
@@ -1127,6 +1140,36 @@ mod tests {
             };
             assert_eq!(f.class, Class::NotReady);
             assert_eq!(f.message, line);
+        }
+    }
+
+    /// A sandbox whose only instance failed ends at once, so the ended
+    /// read keeps the instance's class: no capacity 14, a quota 16.
+    #[test]
+    fn a_stopping_or_ended_sandbox_keeps_its_instances_class() {
+        for status in ["stopping", "ended"] {
+            for (reason, expected) in [
+                ("no_capacity", Class::NoCapacity),
+                ("quota_exceeded", Class::Limit),
+                ("start_failed", Class::NotReady),
+                ("preempted", Class::NotReady),
+            ] {
+                let s = sandbox(
+                    status,
+                    instance("failed", Some(reason)),
+                    Some("instance_failed"),
+                );
+                for waiter in [Waiter::Stops, Waiter::Keeps] {
+                    let Readiness::Failed(f) = readiness(&s, waiter) else {
+                        panic!("{status} is a failure");
+                    };
+                    assert_eq!(f.class, expected, "{status} {reason}");
+                    assert_eq!(
+                        f.message,
+                        format!("`train` stopped before it was ready: instance_failed ({reason}).")
+                    );
+                }
+            }
         }
     }
 
