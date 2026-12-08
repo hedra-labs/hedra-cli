@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use hedra_cli_sandbox::backoff::Backoff;
 use hedra_cli_sdk::api::{
-    CreateSandboxRequest, Sandbox, SandboxFailureReason, SandboxInstance, SandboxInstanceStatus,
-    SandboxStatus,
+    CreateSandboxRequest, Sandbox, SandboxEndReason, SandboxFailureReason, SandboxInstance,
+    SandboxInstanceStatus, SandboxStatus,
 };
 use hedra_cli_sdk::RequestOptions;
 use tokio::time::Instant;
@@ -313,14 +313,19 @@ pub(crate) fn readiness(s: &Sandbox, waiter: Waiter) -> Readiness {
         SandboxStatus::Stopping | SandboxStatus::Ended => {
             let reason = stop_reason(s).unwrap_or_else(|| "no reason given".to_string());
             // A sandbox whose only instance failed ends at once, so its end
-            // is often the first read of the failure: the instance's reason
-            // still sets the class.
-            let class = match s
-                .instances
-                .iter()
-                .flatten()
-                .find_map(|i| i.failure_reason.as_ref())
-            {
+            // is often the first read of the failure: the failed instance's
+            // reason still sets the class. Any other end, such as a stop,
+            // keeps the plain class even when some replica failed earlier.
+            let failed = match s.end_reason {
+                Some(SandboxEndReason::InstanceFailed) => s
+                    .instances
+                    .iter()
+                    .flatten()
+                    .filter(|i| waiter.replica().is_none_or(|r| i.replica == r))
+                    .find_map(|i| i.failure_reason.as_ref()),
+                _ => None,
+            };
+            let class = match failed {
                 Some(SandboxFailureReason::NoCapacity) => Class::NoCapacity,
                 Some(SandboxFailureReason::QuotaExceeded) => Class::Limit,
                 _ => Class::NotReady,
@@ -1170,6 +1175,39 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_stop_keeps_the_plain_class_though_a_replica_failed() {
+        let replicas = json!([
+            {"replica": 0, "status": "running", "failure_reason": null},
+            {"replica": 1, "status": "failed", "failure_reason": "no_capacity"},
+        ]);
+        for status in ["stopping", "ended"] {
+            let mut s = sandbox(status, replicas.clone(), Some("caller_stopped"));
+            s.replicas = 2;
+            for waiter in [
+                Waiter::Reader(0),
+                Waiter::Restart(0),
+                Waiter::Stops,
+                Waiter::Keeps,
+            ] {
+                let Readiness::Failed(f) = readiness(&s, waiter) else {
+                    panic!("{status} is a failure");
+                };
+                assert_eq!(f.class, Class::NotReady, "{status} caller_stopped");
+            }
+            let mut s = sandbox(status, replicas.clone(), Some("instance_failed"));
+            s.replicas = 2;
+            let Readiness::Failed(f) = readiness(&s, Waiter::Reader(0)) else {
+                panic!("{status} is a failure");
+            };
+            assert_eq!(f.class, Class::NotReady, "replica 1 is not the reader's");
+            let Readiness::Failed(f) = readiness(&s, Waiter::Keeps) else {
+                panic!("{status} is a failure");
+            };
+            assert_eq!(f.class, Class::NoCapacity, "{status} instance_failed");
         }
     }
 
