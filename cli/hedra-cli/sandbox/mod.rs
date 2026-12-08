@@ -92,7 +92,7 @@ fn timeout_arg() -> Arg {
             "How long to wait: whole seconds, or a number with s, m, h or d, at most 7d; 20m by \
              default, past the pool's 15-minute scheduling limit, so a sandbox no machine was \
              found for ends no_capacity. With create --wait it counts from Hedra's answer to the \
-             create, which is retried for up to 5 minutes first. 0 reads the sandbox once",
+             create, which is retried for up to about 6 minutes first. 0 reads the sandbox once",
         )
 }
 

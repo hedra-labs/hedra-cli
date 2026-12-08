@@ -380,7 +380,7 @@ timeouts, 429s and 5xx answers, and prints each change on stderr.
 - `--timeout` is 20 minutes by default: past the pool's 15-minute scheduling limit, so
   a sandbox no machine was found for exits 14 rather than timing out. With
   `create --wait` it counts from Hedra's answer to the create, which is retried for up
-  to 5 minutes first.
+  to about 6 minutes first.
 - A create that may or may not have happened, or that Ctrl-C ended, names the
   `Idempotency-Key` it was sent under: the same `create --wait` with
   `--idempotency-key <KEY>` answers the sandbox it made rather than creating another.

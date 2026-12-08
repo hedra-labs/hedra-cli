@@ -901,6 +901,41 @@ mod tests {
         assert!(gets(&server).await.is_empty());
     }
 
+    /// A create still unanswered at the end of its retries may have made
+    /// the sandbox: the line names the key that settles it on a rerun.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unsettled_create_names_its_key() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/sandboxes"))
+            .respond_with(ResponseTemplate::new(503).set_body_json(json!({
+                "error": {"code": "UNAVAILABLE", "message": "m", "retry_after": 0}
+            })))
+            .mount(&server)
+            .await;
+        let api = Api::for_tests(&server.uri());
+        let f = create_and_wait(
+            &api,
+            &body(),
+            "train",
+            "key-9",
+            &short(Duration::from_secs(10)),
+            &mut Quiet,
+            &mut |_| {},
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(f.class, Class::Unavailable);
+        assert!(f.message.contains("It may exist"), "{}", f.message);
+        assert!(
+            f.message.ends_with("with `--idempotency-key key-9`."),
+            "{}",
+            f.message
+        );
+        assert!(gets(&server).await.is_empty());
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn ctrl_c_during_the_create_says_the_sandbox_may_exist() {
         let server = MockServer::start().await;
