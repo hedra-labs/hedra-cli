@@ -208,16 +208,14 @@ hedra-cli files upload --file ./headshot.png
 
 | Command | Description | Endpoint |
 |---------|-------------|----------|
-| `hedra-cli keys create` | Mint an API key (secret shown once) | `POST /keys` |
 | `hedra-cli keys list` | List keys (no secrets) | `GET /keys` |
-| `hedra-cli keys rotate` | Rotate a key's secret | `POST /keys/{key_id}/rotate` |
 | `hedra-cli keys revoke` | Revoke a key | `DELETE /keys/{key_id}` |
 
 | Command | Flag | Description |
 |---------|------|-------------|
-| `create` | `--name <STRING>` / `--scopes <VALUE>` / `--kind <STRING>` / `--workspace-id <STRING>` / `--expires-at <STRING>` | Key attributes |
-| `rotate` | `--key-id <STRING>` / `--grace-period-seconds <N>` | Target key, and how long the old secret keeps working |
 | `revoke` | `--key-id <STRING>` | Target key |
+
+Create and rotate keys on the [API keys page](https://www.hedra.com/develop/api-keys) of the developer console. `POST /keys` and `POST /keys/{key_id}/rotate` accept only a signed-in console session, so the CLI has no command for either.
 
 ### `tokens`
 

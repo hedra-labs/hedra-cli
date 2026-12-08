@@ -17,15 +17,13 @@
 //! `serde_json` is compiled without `preserve_order`, its `Map` is a
 //! `BTreeMap`, so "first" means "alphabetically first".
 //!
-//! Eight response schemas are single resources that happen to carry an
+//! Six response schemas are single resources that happen to carry an
 //! array, and every one of them loses data:
 //!
 //! | operation                     | renders only   | drops                |
 //! |-------------------------------|----------------|----------------------|
 //! | `jobs get`                    | `logs`         | 10 fields            |
 //! | `jobs get-status`             | `logs`         | 5 fields             |
-//! | `keys create` / `keys rotate` | `scopes`       | 7 fields, incl. the  |
-//! |                               |                | `credential` secret  |
 //! | `billing get-usage`           | `data`         | 6 fields             |
 //! | `webhooks redeliver`          | `redeliveries` | 13 fields            |
 //! | `log-drains create-log-drain` | `header_names` | 15 fields            |
@@ -1200,30 +1198,26 @@ mod tests {
     // ── Layer 1: de-hijacking ───────────────────────────────────────
 
     #[test]
-    fn keys_create_stops_dropping_the_credential() {
-        // The worst instance of the bug: `scopes` sorts first, so the one
-        // field that can never be retrieved again was the one discarded.
+    fn created_log_drain_stops_dropping_its_url() {
         let created = json!({
-            "key_id": "key_01JQ8ZK",
-            "credential": "key_01JQ8ZK:sk-live-9f2c",
-            "kind": "secret",
-            "name": "ci",
-            "scopes": ["jobs:write", "jobs:read"],
-            "workspace_id": "ws_01JQ8ZK",
-            "expires_at": Value::Null,
-            "created_at": "2026-08-20T18:40:02.113Z"
+            "id": "ld_01JQ8ZK",
+            "name": "siem",
+            "url": "https://logs.example.test/ingest",
+            "enabled": true,
+            "header_names": ["Authorization", "X-Tenant"],
+            "batch_size": 100
         });
-        assert!(!render(&created).contains("sk-live-9f2c"));
+        assert!(!render(&created).contains("logs.example.test"));
 
         let rendered = render(&dehijack(created));
         assert_eq!(
-            field(&rendered, "credential").as_deref(),
-            Some("key_01JQ8ZK:sk-live-9f2c")
+            field(&rendered, "url").as_deref(),
+            Some("https://logs.example.test/ingest")
         );
         // Scalar arrays read better joined than as indexed rows.
         assert_eq!(
-            field(&rendered, "scopes").as_deref(),
-            Some("jobs:write, jobs:read")
+            field(&rendered, "header_names").as_deref(),
+            Some("Authorization, X-Tenant")
         );
     }
 
