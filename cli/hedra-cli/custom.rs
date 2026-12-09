@@ -149,14 +149,13 @@ fn configure(app: CliApp) -> CliApp {
     // carries `submit-<model>` leaves for every model in the catalog, and
     // `views::jobs` selects the view from the operation path.
     //
-    // The remaining five groups get the generic array de-hijacker. They
+    // The remaining four groups get the generic array de-hijacker. They
     // are named individually rather than globbed across the whole CLI so
     // that adding a resource is a deliberate choice — `views::dehijack`
     // passes list envelopes through untouched, but a hook that silently
     // covered every future endpoint would be harder to reason about.
     app.transform_response(&["models", "list"], reshape_model_list_table)
         .transform_response(&["jobs", "*"], views::jobs)
-        .transform_response(&["keys", "*"], views::defuse_arrays)
         .transform_response(&["webhooks", "*"], views::defuse_arrays)
         .transform_response(&["log-drains", "*"], views::defuse_arrays)
         .transform_response(&["billing", "*"], views::defuse_arrays)
