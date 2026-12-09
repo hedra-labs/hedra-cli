@@ -5,7 +5,7 @@
 //!
 //! ## Type Categories
 //!
-//! - **Request/Response Types**: 171 types for API operations
+//! - **Request/Response Types**: 167 types for API operations
 //! - **Model Types**: 614 types for data representation
 
 pub mod jobs_jobs_stream_response;
@@ -41,9 +41,7 @@ pub mod job_log_list_response;
 pub mod job_log_source;
 pub mod job_status;
 pub mod job_summary;
-pub mod key_create_response;
 pub mod key_list_response;
-pub mod key_rotate_response;
 pub mod key_status;
 pub mod key_summary;
 pub mod log_drain_config;
@@ -766,8 +764,6 @@ pub mod submit_body_flux2_pro;
 pub mod submit_body_seedance20_mini;
 pub mod submit_body;
 pub mod estimate_request;
-pub mod key_create_request;
-pub mod key_rotate_request;
 pub mod token_create_request;
 pub mod webhook_default_update;
 pub mod log_drain_create;
@@ -827,9 +823,7 @@ pub use job_log_list_response::JobLogListResponse;
 pub use job_log_source::JobLogSource;
 pub use job_status::JobStatus;
 pub use job_summary::JobSummary;
-pub use key_create_response::KeyCreateResponse;
 pub use key_list_response::KeyListResponse;
-pub use key_rotate_response::KeyRotateResponse;
 pub use key_status::KeyStatus;
 pub use key_summary::KeySummary;
 pub use log_drain_config::LogDrainConfig;
@@ -1552,8 +1546,6 @@ pub use submit_body_flux2_pro::SubmitBodyFlux2Pro;
 pub use submit_body_seedance20_mini::SubmitBodySeedance20Mini;
 pub use submit_body::SubmitBody;
 pub use estimate_request::EstimateRequest;
-pub use key_create_request::KeyCreateRequest;
-pub use key_rotate_request::KeyRotateRequest;
 pub use token_create_request::TokenCreateRequest;
 pub use webhook_default_update::WebhookDefaultUpdate;
 pub use log_drain_create::LogDrainCreate;

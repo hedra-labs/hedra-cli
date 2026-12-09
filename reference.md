@@ -1542,16 +1542,6 @@ Submits an asynchronous job and returns `202` with a job id. Fetch the result at
 
 ### `hedra-cli keys`
 
-#### `hedra-cli keys create`
-
-Create Key
-
-`POST /keys`
-
-| Flag | Type | Required | Description |
-|------|------|----------|-------------|
-| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
-
 #### `hedra-cli keys list`
 
 List Keys
@@ -1571,17 +1561,6 @@ Revoke Key
 | Flag | Type | Required | Description |
 |------|------|----------|-------------|
 | `--key-id` | `string` | Yes | The key's public identifier. |
-
-#### `hedra-cli keys rotate`
-
-Rotate Key
-
-`POST /keys/{key_id}/rotate`
-
-| Flag | Type | Required | Description |
-|------|------|----------|-------------|
-| `--key-id` | `string` | Yes | The key's public identifier. |
-| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
 
 ---
 
