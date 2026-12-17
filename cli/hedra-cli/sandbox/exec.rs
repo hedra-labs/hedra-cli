@@ -135,6 +135,7 @@ async fn run_inner(api: &Api, transport: TransportConfig, target: &Target, exec:
             api,
             id: id.clone(),
             replica,
+            scopes: None,
         },
         transport.clone(),
     );

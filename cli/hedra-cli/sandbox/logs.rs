@@ -216,6 +216,7 @@ impl Logs<'_> {
                 api: self.api,
                 id: id.clone(),
                 replica: self.replica,
+                scopes: Some(&["sandbox:read"]),
             },
             self.transport.clone(),
         );
