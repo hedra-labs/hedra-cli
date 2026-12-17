@@ -105,6 +105,7 @@ async fn copy(
             api,
             id: id.clone(),
             replica,
+            scopes: None,
         },
         transport.clone(),
     );

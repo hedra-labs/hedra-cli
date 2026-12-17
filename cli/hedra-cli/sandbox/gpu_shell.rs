@@ -172,6 +172,7 @@ pub(crate) async fn run(
             api,
             id: id.clone(),
             replica: shell.replica,
+            scopes: None,
         },
         transport,
     );

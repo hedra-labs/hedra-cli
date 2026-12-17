@@ -896,6 +896,48 @@ async fn a_probe_that_connects_and_closes_says_nothing() {
     assert!(!err.contains("nothing is listening"), "{err}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn cp_and_port_forward_omit_session_scopes() {
+    let broker = FakeBroker::start();
+    broker.push_exec(ExecScript::admit([
+        Step::Start,
+        Step::Stdout(b"new\n".to_vec()),
+        Step::Count,
+        Step::Exit(0),
+    ]));
+    let server = running_sandbox(&broker).await;
+    let run = Run::new(&server);
+    std::fs::write(run.home.path().join("a.txt"), b"hello").unwrap();
+    let dst = format!("{ID}:/work/a.txt");
+    let out = run.run(&["sandbox", "cp", "a.txt", &dst]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let mints = requests_to(&server, "POST", &format!("/v3/sandboxes/{ID}/session")).await;
+    assert_eq!(mints.len(), 1);
+    assert!(mints[0].body.is_empty(), "cp should omit session body");
+    assert!(mints[0].headers.get("content-type").is_none());
+    assert!(mints[0].headers.get("x-hedra-spec-version").is_some());
+
+    let broker = FakeBroker::start();
+    broker.push_port(PortScript::admit([PortStep::AwaitEof, PortStep::Eof]));
+    let server = running_sandbox(&broker).await;
+    let run = Run::new(&server);
+    let fwd = Forward::start(&run);
+    let conn = TcpStream::connect(("127.0.0.1", fwd.port())).unwrap();
+    conn.shutdown(std::net::Shutdown::Write).unwrap();
+    broker.wait_for(WAIT, |c| c.len() == 1 && c[0].port_eof && c[0].finished);
+    signal(&fwd.child, libc::SIGINT);
+    let (code, err) = fwd.finish();
+    assert_eq!(code, 0, "{err}");
+    let mints = requests_to(&server, "POST", &format!("/v3/sandboxes/{ID}/session")).await;
+    assert_eq!(mints.len(), 1);
+    assert!(
+        mints[0].body.is_empty(),
+        "port-forward should omit session body"
+    );
+    assert!(mints[0].headers.get("content-type").is_none());
+    assert!(mints[0].headers.get("x-hedra-spec-version").is_some());
+}
+
 /// The refusal is printed when the listener closes, so a Ctrl-C while an
 /// open connection finishes still says why.
 #[tokio::test(flavor = "multi_thread")]

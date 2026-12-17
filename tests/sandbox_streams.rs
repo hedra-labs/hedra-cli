@@ -1324,6 +1324,70 @@ async fn logs_falls_back_to_the_stored_copy_on_sandbox_disconnected() {
     assert_eq!(stdout(&out), "stored\n");
 }
 
+#[tokio::test]
+async fn logs_mints_a_read_only_session_while_exec_omits_scopes() {
+    for verb in [&["logs"][..], &["logs", "-f"][..], &["attach"][..]] {
+        let broker = FakeBroker::start();
+        broker.log(b"hi\n");
+        let server = running_sandbox(&broker).await;
+        let mut args = vec!["sandbox"];
+        args.extend_from_slice(verb);
+        args.push(ID);
+        let out = if verb == ["logs"] {
+            Run::new(&server).run(&args)
+        } else {
+            broker.push_logs(LogsScript::admit(LogsEnd::Hold));
+            let child = Run::new(&server).spawn(&args);
+            broker.wait_for(WAIT, |c| c.len() == 1 && c[0].admitted);
+            signal(&child, libc::SIGINT);
+            wait(child, WAIT)
+        };
+        assert_eq!(out.status.code(), Some(0), "{verb:?}: {}", stderr(&out));
+        let mints = requests_to(&server, "POST", &format!("/v3/sandboxes/{ID}/session")).await;
+        assert_eq!(mints.len(), 1, "{verb:?}");
+        assert_eq!(query(&mints[0], "replica").as_deref(), Some("0"));
+        assert!(
+            mints[0]
+                .headers
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.starts_with("application/json")),
+            "{verb:?}: missing JSON content-type: {:?}",
+            mints[0].headers
+        );
+        assert!(
+            mints[0].headers.get("x-hedra-spec-version").is_some(),
+            "{verb:?}: missing x-hedra-spec-version"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(&mints[0].body).expect("session JSON body");
+        assert_eq!(body, json!({"scopes": ["sandbox:read"]}), "{verb:?}");
+    }
+
+    let broker = FakeBroker::start();
+    broker.push_exec(ExecScript::admit([Step::Start, Step::Exit(0)]));
+    let server = running_sandbox(&broker).await;
+    let out = Run::new(&server).run(&["sandbox", "exec", ID, "--", "true"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let mints = requests_to(&server, "POST", &format!("/v3/sandboxes/{ID}/session")).await;
+    assert_eq!(mints.len(), 1);
+    assert_eq!(query(&mints[0], "replica").as_deref(), Some("0"));
+    assert!(
+        mints[0].headers.get("content-type").is_none(),
+        "exec should omit content-type: {:?}",
+        mints[0].headers
+    );
+    assert!(
+        mints[0].headers.get("x-hedra-spec-version").is_some(),
+        "exec: missing x-hedra-spec-version"
+    );
+    assert!(
+        mints[0].body.is_empty(),
+        "exec should omit the session body, got {:?}",
+        String::from_utf8_lossy(&mints[0].body)
+    );
+}
+
 /// `logs -f` follows replica 0: replica 1 failing while the sandbox starts
 /// does not end the follow.
 #[tokio::test]
