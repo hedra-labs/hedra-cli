@@ -259,6 +259,14 @@ async fn it_creates_an_idle_sandbox_and_stops_it_when_the_shell_exits() {
             .as_str()
             .is_some_and(|k| !k.is_empty()));
         assert_eq!(stops(&server).await, 1);
+        let mints = requests_to(&server, "POST", &format!("/v3/sandboxes/{GPU_ID}/session")).await;
+        assert_eq!(mints.len(), 1);
+        assert!(
+            mints[0].body.is_empty(),
+            "shell --image should omit session body"
+        );
+        assert!(mints[0].headers.get("content-type").is_none());
+        assert!(mints[0].headers.get("x-hedra-spec-version").is_some());
         let start = broker.calls()[0].start.clone().unwrap();
         assert!(start.tty);
         assert_eq!(start.argv[0], "sh");

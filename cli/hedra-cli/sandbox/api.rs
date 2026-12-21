@@ -10,7 +10,7 @@ use fern_cli_sdk::openapi::discovery::RetriesConfig;
 use fern_cli_sdk::openapi::AppContext;
 use fern_cli_sdk::sdk_executor::{CliExecutor, SdkError, SdkRequestExecutor};
 use hedra_cli_sdk::api::resources::sandbox::{EnvClient, SecretsClient};
-use hedra_cli_sdk::api::{Sandbox, SandboxClient, SavedLogsQueryRequest};
+use hedra_cli_sdk::api::{Sandbox, SandboxClient, SandboxSession, SavedLogsQueryRequest};
 use hedra_cli_sdk::{ApiError, ClientConfig, HttpClient, RequestExecutor};
 
 use super::error::{Class, Failure, HttpError};
@@ -171,6 +171,34 @@ impl Api {
     /// time, so read right after a call it belongs to.
     pub(crate) fn last_date(&self) -> Option<std::time::SystemTime> {
         self.date.lock().ok().and_then(|d| *d)
+    }
+
+    /// `POST /sandboxes/{sandbox}/session?replica=N`, optionally requesting
+    /// specific session scopes in the JSON body. One attempt under `limit`.
+    ///
+    /// Sent directly via `execute_request` rather than the generated
+    /// `SandboxClient::session` so callers can pass optional `scopes` while
+    /// `CliExecutor` supplies `X-Hedra-Spec-Version` as it does for
+    /// [`Api::restart`] and [`Api::read`].
+    pub(crate) async fn session(
+        &self,
+        sandbox_id: &str,
+        replica: i64,
+        scopes: Option<&[&str]>,
+        limit: Duration,
+    ) -> Result<SandboxSession, CallError> {
+        let body = scopes.map(|scopes| serde_json::json!({ "scopes": scopes }));
+        attempt(
+            limit,
+            self.client.http_client.execute_request(
+                reqwest::Method::POST,
+                &format!("sandboxes/{sandbox_id}/session"),
+                body,
+                Some(vec![("replica".to_string(), replica.to_string())]),
+                None,
+            ),
+        )
+        .await
     }
 
     /// `POST /sandboxes/{sandbox}/restart?replica=N` (operationId

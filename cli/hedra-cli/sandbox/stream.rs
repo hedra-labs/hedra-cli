@@ -11,7 +11,6 @@ use hedra_cli_sandbox::stream::status::{reason, BrokerStatus};
 use hedra_cli_sandbox::stream::transport::{self, TransportConfig, TransportError};
 use hedra_cli_sdk::api::{
     SandboxEndReason, SandboxFailureReason, SandboxInstanceStatus, SandboxStatus,
-    SessionQueryRequest,
 };
 use tokio::time::Instant;
 
@@ -31,13 +30,16 @@ pub(crate) struct Minter<'a> {
     pub(crate) id: String,
     /// The replica the session reaches, from 0.
     pub(crate) replica: i64,
+    /// Optional session scopes to request; `None` omits the request body so
+    /// the server mints every scope the API key holds.
+    pub(crate) scopes: Option<&'static [&'static str]>,
 }
 
 impl SessionMinter for Minter<'_> {
     type Error = CallError;
 
     fn mint(&self) -> MintFuture<'_, CallError> {
-        Box::pin(mint(self.api, &self.id, self.replica))
+        Box::pin(mint(self.api, &self.id, self.replica, self.scopes))
     }
 }
 
@@ -54,20 +56,22 @@ impl SessionMinter for OwnedMinter {
     type Error = CallError;
 
     fn mint(&self) -> MintFuture<'_, CallError> {
-        Box::pin(mint(&self.api, &self.id, self.replica))
+        Box::pin(mint(&self.api, &self.id, self.replica, None))
     }
 }
 
 /// `POST /sandboxes/{id}/session?replica=N`, retried on 408, 429, 5xx and
 /// transport errors for up to a minute; a second mint is harmless.
-async fn mint(api: &Api, id: &str, replica: i64) -> Result<Minted, CallError> {
+async fn mint(
+    api: &Api,
+    id: &str,
+    replica: i64,
+    scopes: Option<&[&str]>,
+) -> Result<Minted, CallError> {
     let deadline = Instant::now() + MINT_RETRY;
     let mut backoff = MINT_BACKOFF;
-    let request = SessionQueryRequest {
-        replica: Some(replica),
-    };
     loop {
-        match attempt(ATTEMPT, api.client.session(id, &request, None)).await {
+        match api.session(id, replica, scopes, ATTEMPT).await {
             Ok(session) => {
                 return Ok(Minted {
                     token: session.token,
