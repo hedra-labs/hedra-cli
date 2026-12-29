@@ -206,7 +206,7 @@ jobs:
       - name: Validate regeneration diff shape
         env:
           EVENT: ${{ github.event_name }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -214,13 +214,26 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ "$EVENT" != "pull_request" ]]; then
-            echo "Not a pull_request event — nothing to check."
+          if [[ "$EVENT" != "pull_request" && "$EVENT" != "workflow_dispatch" ]]; then
+            echo "Not a pull_request or workflow_dispatch event — nothing to check."
             exit 0
           fi
           if [[ "$HEAD_REF" != fern-bot/* ]]; then
             echo "Branch '$HEAD_REF' is not under fern-bot/ — shape check skipped."
             exit 0
+          fi
+
+          # refresh-lockfile.yml dispatches this workflow on a fern-bot branch
+          # after pushing with GITHUB_TOKEN; that run's regen-shape result is
+          # the one recorded on the new head, so it must check the same PR.
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            HEAD_SHA="$(git rev-parse HEAD)"
+            PR_NUMBER="$(gh api "repos/${REPO}/pulls?state=open&head=${REPO%%/*}:${HEAD_REF}" --jq '.[0].number // empty')"
+            if [[ -z "$PR_NUMBER" ]]; then
+              echo "::error::No open PR for ${HEAD_REF}; failing closed."
+              exit 1
+            fi
+            export HEAD_SHA PR_NUMBER
           fi
 
           git fetch --no-tags origin main
