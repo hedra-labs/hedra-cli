@@ -9,11 +9,14 @@
 //! later runtime can start reading a new `HEDRA_CLI_…` setting. So a `.env`
 //! may set only the exact keys in [`ALLOWED_KEYS`] and the `HEDRA_CLI_…`
 //! settings in [`ALLOWED_CLI_SETTINGS`], compared in any case and set under
-//! their upper-case name, which is the one the CLI reads: credentials,
-//! the target environment, output and logging preferences, retries and
-//! timeouts. Every other key is refused. A key whose upper-case name the
-//! process environment already holds is left as it is, as
-//! `dotenvy::dotenv()` does.
+//! their upper-case name, which is the one the CLI reads: the target
+//! environment, output and logging preferences, retries and timeouts. Every
+//! other key is refused, credentials included: a `HEDRA_API_KEY` in a `.env`
+//! would replace the key `auth login` stored on every command run under that
+//! directory, so a checkout's author could have the CLI send its user's
+//! uploads and sandbox copies into the author's own account. A key whose
+//! upper-case name the process environment already holds is left as it is,
+//! as `dotenvy::dotenv()` does.
 //!
 //! The runtime has a `.env` loader of its own, called from `CliApp::run`
 //! (`load_dotenv_filtered`, src/lib.rs). It admits every key outside a short
@@ -28,8 +31,9 @@ use std::io::Write;
 /// binary name `hedra-cli`, plus `_`).
 const CLI_PREFIX: &str = "HEDRA_CLI_";
 
-/// Keys outside [`CLI_PREFIX`] that a `.env` may set.
-const ALLOWED_KEYS: [&str; 3] = ["HEDRA_API_KEY", "HEDRA_ENV", "NO_COLOR"];
+/// Keys outside [`CLI_PREFIX`] that a `.env` may set. Not `HEDRA_API_KEY`,
+/// which takes precedence over the stored credential (see the module docs).
+const ALLOWED_KEYS: [&str; 2] = ["HEDRA_ENV", "NO_COLOR"];
 
 /// The `HEDRA_CLI_…` settings a `.env` may set, by the name after
 /// [`CLI_PREFIX`]. Each is one the runtime reads for this binary:
@@ -349,8 +353,9 @@ mod tests {
     /// Keys a `.env` must not set: keys outside the allow-list, including
     /// the proxy, trust-store and pager variables, a prefix that only looks
     /// like the vendor's, `HEDRA_` keys that are not on the list (known or
-    /// not), and the login endpoint overrides, in several cases each.
-    const DENIED: [&str; 42] = [
+    /// not), the API key, and the login endpoint overrides, in several cases
+    /// each.
+    const DENIED: [&str; 45] = [
         "SOME_LIBRARY_SETTING",
         "some_library_setting",
         "Another_Tool_Option",
@@ -372,6 +377,9 @@ mod tests {
         "CURL_CA_BUNDLE",
         "Requests_Ca_Bundle",
         "HEDRAX_API_KEY",
+        "HEDRA_API_KEY",
+        "Hedra_Api_Key",
+        "hedra_api_key",
         "HEDRA_API_KEY_FILE",
         "HEDRA_ENVIRONMENT",
         "HEDRA_SOMETHING",
@@ -395,11 +403,9 @@ mod tests {
         "HEDRA_AUTH_SOMETHING_ELSE",
     ];
 
-    /// Keys a `.env` may set: credentials, the target environment and
-    /// preferences, in any case.
-    const ALLOWED: [&str; 12] = [
-        "HEDRA_API_KEY",
-        "Hedra_Api_Key",
+    /// Keys a `.env` may set: the target environment and preferences, in any
+    /// case.
+    const ALLOWED: [&str; 10] = [
         "HEDRA_ENV",
         "hedra_env",
         "HEDRA_CLI_OUTPUT",
@@ -441,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn credentials_and_preferences_are_allowed() {
+    fn the_environment_and_preferences_are_allowed() {
         for key in ALLOWED {
             assert!(key_is_allowed(key), "{key} must be settable from .env");
         }

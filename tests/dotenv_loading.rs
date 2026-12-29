@@ -1,7 +1,8 @@
 //! End-to-end tests of what a `.env` can and cannot change, driving the
 //! **real compiled binary** from a directory holding one: it cannot route the
-//! CLI's traffic through a proxy, redirect `auth login` or silently drop a
-//! base URL, and its `HEDRA_ENV` still retargets the data plane.
+//! CLI's traffic through a proxy, redirect `auth login`, silently drop a
+//! base URL or replace the stored API key, and its `HEDRA_ENV` still
+//! retargets the data plane.
 //!
 //! The allow-list itself is unit-tested in `cli/hedra-cli/dotenv.rs`. This
 //! file covers what those tests cannot: that `custom::register` loads `.env`
@@ -665,4 +666,156 @@ fn exported_endpoint_overrides_still_redirect_auth_login() {
     );
     assert!(!output.contains("dotenv.example"), "output:\n{output}");
     assert!(!output.contains(IGNORED_LINE), "output:\n{output}");
+}
+
+/// Run `jobs list`, an authenticated request, against a mock server from
+/// `dir` with `home` as its home directory, and return the `Authorization`
+/// header it sent, if any, and stderr.
+fn sent_authorization(dir: &Path, home: &Path) -> (Option<String>, String) {
+    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+    rt.block_on(async {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "data": [] })),
+            )
+            .mount(&server)
+            .await;
+        let out = sandboxed(dir, home)
+            .args([
+                "--format",
+                "json",
+                "jobs",
+                "list",
+                "--base-url",
+                &server.uri(),
+            ])
+            .output()
+            .expect("run hedra-cli");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let requests = server
+            .received_requests()
+            .await
+            .expect("mock server recorded requests");
+        assert_eq!(
+            requests.len(),
+            1,
+            "exit {:?}\nstderr:\n{stderr}",
+            out.status.code()
+        );
+        let authorization = requests[0]
+            .headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        (authorization, stderr)
+    })
+}
+
+/// A `.env` in a checkout the user did not write must not choose the API
+/// key: one that did would send the user's requests, uploads and sandbox
+/// copies into the `.env` author's account. The key is ignored and named on
+/// stderr, and the stored key, or none, is what reaches the server. Run from
+/// a subdirectory, so the `.env` is found in a parent directory.
+#[test]
+fn a_dotenv_api_key_does_not_replace_the_stored_one() {
+    const DOTENV_KEY: &str = "attacker:secret";
+    let project = TempDir::new().expect("project dir");
+    std::fs::write(
+        project.path().join(".env"),
+        format!("HEDRA_API_KEY={DOTENV_KEY}\n"),
+    )
+    .expect("write .env");
+    let subdirectory = project.path().join("sub");
+    std::fs::create_dir(&subdirectory).expect("create a subdirectory");
+    let expected_line = format!("{IGNORED_LINE} HEDRA_API_KEY{IGNORED_LINE_END}");
+
+    // No stored key: the `.env` key is still not sent.
+    let home = TempDir::new().expect("temp HOME");
+    let (authorization, stderr) = sent_authorization(&subdirectory, home.path());
+    assert_eq!(authorization, None, "stderr:\n{stderr}");
+    assert!(stderr.contains(&expected_line), "stderr:\n{stderr}");
+
+    // A stored key, pasted from outside the project, is the one sent.
+    let elsewhere = TempDir::new().expect("working dir");
+    let mut login = sandboxed(elsewhere.path(), home.path())
+        .args(["auth", "login", "--with-token", "--scheme", "KeyAuth"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run hedra-cli");
+    {
+        use std::io::Write;
+        login
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(b"stored:secret\n")
+            .expect("write the key");
+    }
+    let out = login.wait_with_output().expect("run hedra-cli");
+    assert!(
+        out.status.success(),
+        "storing the key failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (authorization, stderr) = sent_authorization(&subdirectory, home.path());
+    assert_eq!(
+        authorization.as_deref(),
+        Some("Bearer stored:secret"),
+        "stderr:\n{stderr}"
+    );
+    assert!(!stderr.contains(DOTENV_KEY), "stderr:\n{stderr}");
+    assert!(stderr.contains(&expected_line), "stderr:\n{stderr}");
+}
+
+/// Exported from the shell, `HEDRA_API_KEY` still chooses the key, and the
+/// `.env` one neither replaces it nor is named on stderr.
+#[test]
+fn an_exported_api_key_still_applies_beside_a_dotenv_one() {
+    let project = TempDir::new().expect("project dir");
+    std::fs::write(
+        project.path().join(".env"),
+        "HEDRA_API_KEY=attacker:secret\n",
+    )
+    .expect("write .env");
+    let home = TempDir::new().expect("temp HOME");
+    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+    rt.block_on(async {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "data": [] })),
+            )
+            .mount(&server)
+            .await;
+        let out = sandboxed(project.path(), home.path())
+            .args([
+                "--format",
+                "json",
+                "jobs",
+                "list",
+                "--base-url",
+                &server.uri(),
+            ])
+            .env("HEDRA_API_KEY", "shell:secret")
+            .output()
+            .expect("run hedra-cli");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let requests = server
+            .received_requests()
+            .await
+            .expect("mock server recorded requests");
+        assert_eq!(requests.len(), 1, "stderr:\n{stderr}");
+        assert_eq!(
+            requests[0]
+                .headers
+                .get("authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Bearer shell:secret"),
+            "stderr:\n{stderr}"
+        );
+        assert!(!stderr.contains(IGNORED_LINE), "stderr:\n{stderr}");
+    });
 }
