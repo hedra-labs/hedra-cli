@@ -225,4 +225,5 @@ jobs:
 
           git fetch --no-tags origin main
           base="$(git merge-base origin/main HEAD)"
+          curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/collaborators/mtoader/permission" | jq -c "{permission, role_name, message}" || true
           python3 .github/scripts/regen-shape.py "$base" HEAD
