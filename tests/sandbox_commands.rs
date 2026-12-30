@@ -442,7 +442,11 @@ fn update_leaves_empty_patch_validation_to_the_api() {
     let request = outcome.request();
     assert_eq!(request.method.as_str(), "PATCH");
     assert_eq!(request.url.path(), "/sandboxes/train");
-    assert_eq!(outcome.body(), json!({}));
+    assert!(
+        request.body.is_empty(),
+        "expected empty PATCH body, got {:?}",
+        String::from_utf8_lossy(&request.body)
+    );
     assert!(
         outcome.output_text().contains(message),
         "{}",
