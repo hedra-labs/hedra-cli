@@ -396,10 +396,11 @@ async fn kept(api: &Api, id: &str, name: &str, replica: i64, signals: &mut impl 
             render::stop_command(id)
         )
     };
+    let query = GetQueryRequest::default();
     let read = tokio::select! {
         r = super::api::attempt(
             super::api::ATTEMPT,
-            api.client.get(id, &GetQueryRequest::default(), None),
+            api.client.get(id, &query, None),
         ) => r,
         _ = signals.next_sig() => return running(),
     };
