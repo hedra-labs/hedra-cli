@@ -374,7 +374,7 @@ fn create_help_lists_wait_and_every_generated_flag() {
         "--wait",
         "--timeout <DURATION>",
         "--json <JSON|->",
-        "--name <STRING>",
+        "--name <STRING|null>",
         "--spot",
     ] {
         assert!(with.contains(flag), "{flag}: {with}");
