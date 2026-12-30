@@ -347,7 +347,13 @@ pub(crate) async fn open_failure(
             // and a `get` would say so too. Any other failed read keeps the
             // route's message and adds a step, since the message alone
             // names nothing to do.
-            let s = match attempt(ATTEMPT, api.client.get(id, None)).await {
+            let s = match attempt(
+                ATTEMPT,
+                api.client
+                    .get(id, &hedra_cli_sdk::api::GetQueryRequest::default(), None),
+            )
+            .await
+            {
                 Ok(s) => s,
                 Err(r) if r.http().is_some_and(|h| h.status == 404) => {
                     return r.failure(Some(name));
@@ -632,7 +638,13 @@ pub(crate) fn replica_at(
 /// The Connection lost line's second sentence, from a fresh read of the
 /// sandbox, judged by `replica`, the one the session was for.
 pub(crate) async fn lost_detail(api: &Api, id: &str, replica: i64) -> String {
-    let Ok(s) = attempt(ATTEMPT, api.client.get(id, None)).await else {
+    let Ok(s) = attempt(
+        ATTEMPT,
+        api.client
+            .get(id, &hedra_cli_sdk::api::GetQueryRequest::default(), None),
+    )
+    .await
+    else {
         return "The sandbox is still running.".to_string();
     };
     let reason = render::stop_reason(&s).map(|r| escape_controls(&r));

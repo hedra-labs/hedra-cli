@@ -358,7 +358,13 @@ async fn read_sandbox(api: &Api, target: &Target) -> Read {
             Ok(s) => Read::Sandbox(s),
             Err(f) => Read::Failed(f),
         },
-        Target::Id(id) => match attempt(ATTEMPT, api.client.get(id, None)).await {
+        Target::Id(id) => match attempt(
+            ATTEMPT,
+            api.client
+                .get(id, &hedra_cli_sdk::api::GetQueryRequest::default(), None),
+        )
+        .await
+        {
             Ok(s) => Read::Sandbox(s),
             // An answer this build cannot parse says nothing about the
             // sandbox either: the read is advisory, so it starts.

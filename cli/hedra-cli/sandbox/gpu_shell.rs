@@ -12,7 +12,7 @@ use std::time::Duration;
 use hedra_cli_sandbox::session::Session;
 use hedra_cli_sandbox::stream::status::reason;
 use hedra_cli_sandbox::stream::transport::TransportConfig;
-use hedra_cli_sdk::api::{CreateSandboxRequest, Sandbox, SandboxStatus};
+use hedra_cli_sdk::api::{CreateSandboxRequest, GetQueryRequest, Sandbox, SandboxStatus};
 use tokio::time::Instant;
 
 use super::api::Api;
@@ -80,7 +80,7 @@ pub(crate) fn generated_name() -> String {
 /// The sandbox's request.
 fn request(shell: &GpuShell, name: &str) -> CreateSandboxRequest {
     CreateSandboxRequest {
-        name: name.to_string(),
+        name: Some(name.to_string()),
         image: shell.image.clone(),
         gpu: shell.gpu.clone(),
         spot: shell.spot.then(Default::default),
@@ -397,7 +397,10 @@ async fn kept(api: &Api, id: &str, name: &str, replica: i64, signals: &mut impl 
         )
     };
     let read = tokio::select! {
-        r = super::api::attempt(super::api::ATTEMPT, api.client.get(id, None)) => r,
+        r = super::api::attempt(
+            super::api::ATTEMPT,
+            api.client.get(id, &GetQueryRequest::default(), None),
+        ) => r,
         _ = signals.next_sig() => return running(),
     };
     let Ok(s) = read else {
