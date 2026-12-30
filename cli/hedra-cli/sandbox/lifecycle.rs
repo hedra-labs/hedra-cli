@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use hedra_cli_sandbox::backoff::Backoff;
 use hedra_cli_sdk::api::{
-    CreateSandboxRequest, Sandbox, SandboxEndReason, SandboxFailureReason, SandboxInstance,
-    SandboxInstanceStatus, SandboxStatus,
+    CreateSandboxRequest, GetQueryRequest, Sandbox, SandboxEndReason, SandboxFailureReason,
+    SandboxInstance, SandboxInstanceStatus, SandboxStatus,
 };
 use hedra_cli_sdk::RequestOptions;
 use tokio::time::Instant;
@@ -117,7 +117,7 @@ pub(crate) async fn create(
     key: &str,
     timing: &Timing,
 ) -> Created {
-    create_with(&body.name, timing, || {
+    create_with(body.name.as_deref(), key, timing, || {
         api.quiet.create(body, Some(idempotent(key)))
     })
     .await
@@ -132,7 +132,7 @@ pub(crate) async fn create_json(
     key: &str,
     timing: &Timing,
 ) -> Created {
-    create_with(name, timing, || {
+    create_with(Some(name), key, timing, || {
         api.quiet.http_client.execute_request::<Sandbox>(
             reqwest::Method::POST,
             "sandboxes",
@@ -152,7 +152,7 @@ fn idempotent(key: &str) -> RequestOptions {
 }
 
 /// The loop under [`create`] and [`create_json`]: `send` makes one attempt.
-async fn create_with<F, Fut>(name: &str, timing: &Timing, send: F) -> Created
+async fn create_with<F, Fut>(name: Option<&str>, key: &str, timing: &Timing, send: F) -> Created
 where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Result<Sandbox, hedra_cli_sdk::ApiError>>,
@@ -165,7 +165,7 @@ where
     // attempt may have created the sandbox. It keeps the refusal's class.
     let refused = |failure: Failure, unanswered: bool| {
         if unanswered {
-            Created::Unknown(failure.then(may_exist(name)))
+            Created::Unknown(failure.then(may_exist_for(name, key)))
         } else {
             Created::Refused(failure)
         }
@@ -176,7 +176,7 @@ where
             Ok(sandbox) => return Created::Sandbox(Box::new(sandbox)),
             Err(e) => e,
         };
-        let subject = Some(name);
+        let subject = name;
         let wait = match &error {
             CallError::Http(e) if e.is(409, "ALREADY_IN_PROGRESS") => {
                 retry_wait(&error, backoff.wait())
@@ -195,13 +195,13 @@ where
             CallError::Transport(_) | CallError::Timeout => backoff.wait(),
             // An answer hedra-cli could not read may be a 201.
             CallError::Unreadable(_) => {
-                return Created::Unknown(unknown(error.failure(subject), name))
+                return Created::Unknown(unknown(error.failure(subject), name, key))
             }
             _ => return refused(error.failure(subject), unanswered),
         };
         unanswered |= !matches!(&error, CallError::Http(e) if e.status == 429 || e.status == 409);
         if Instant::now() + wait > deadline {
-            return Created::Unknown(unknown(error.failure(subject), name));
+            return Created::Unknown(unknown(error.failure(subject), name, key));
         }
         super::stream::note(format_args!(
             "Retrying the create in {}s ({}).",
@@ -222,15 +222,28 @@ pub(crate) fn may_exist(name: &str) -> String {
     )
 }
 
+fn may_exist_for(name: Option<&str>, key: &str) -> String {
+    match name {
+        Some(name) => may_exist(name),
+        None => format!(
+            "It may exist: list sandboxes with `hedra-cli sandbox ls`, or retry under \
+             `Idempotency-Key: {key}`."
+        ),
+    }
+}
+
 /// An outcome the create could not settle: Unavailable, with the next step.
-fn unknown(f: Failure, name: &str) -> Failure {
+fn unknown(f: Failure, name: Option<&str>, key: &str) -> Failure {
     let mut f = Failure::new(Class::Unavailable, f.message).with_trace(f.trace_id);
     // The route.s message tells the caller to retry with the same
     // `Idempotency-Key`, which a person running the CLI cannot pass.
     if f.message.contains("Idempotency-Key") {
-        f.message = format!("Could not tell whether `{name}` was created.");
+        f.message = match name {
+            Some(name) => format!("Could not tell whether `{name}` was created."),
+            None => "Could not tell whether the sandbox was created.".to_string(),
+        };
     }
-    f.then(may_exist(name))
+    f.then(may_exist_for(name, key))
 }
 
 /// The waits, as parameters so tests can shorten them.
@@ -837,7 +850,7 @@ pub(crate) async fn wait_ended(
         }
         tokio::time::sleep(timing.stop_poll).await;
         let limit = within(timing.stop_attempt, deadline);
-        match attempt(limit, api.client.get(id, None)).await {
+        match attempt(limit, api.client.get(id, &GetQueryRequest::default(), None)).await {
             Ok(s) => last = s,
             Err(CallError::Http(h)) if h.status < 500 && h.status != 408 && h.status != 429 => {
                 return Err(CallError::Http(h).failure(Some(name)))

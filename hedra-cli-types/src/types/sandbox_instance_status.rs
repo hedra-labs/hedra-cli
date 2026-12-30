@@ -3,6 +3,9 @@ pub use crate::prelude::*;
 use super::*;
 
 /// One instance's state, derived from its hedra-compute charge times.
+/// `running` means it has started; its port answers 503 until its current
+/// container passes its health check. `ready_at` records the first time any
+/// of its containers passed, and a `ready` event records each pass.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SandboxInstanceStatus {

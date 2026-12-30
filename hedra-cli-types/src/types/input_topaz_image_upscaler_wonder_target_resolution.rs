@@ -2,7 +2,7 @@ pub use crate::prelude::*;
 #[allow(unused_imports)]
 use super::*;
 
-/// Short edge of the upscaled image. The long edge follows the source's aspect ratio.
+/// Short edge of the upscaled image. The long edge follows the source's aspect ratio. Each edge of the output must be 1x to 6x the source's.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum InputTopazImageUpscalerWonderTargetResolution {

@@ -29,7 +29,7 @@ pub struct InputKling25Turbo {
     /// What to avoid in the generated video. At most 2500 characters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub negative_prompt: Option<String>,
-    /// How closely the model follows the prompt. From 0 to 1.
+    /// How closely the model follows the prompt. This value may be ignored in favor of the model's default guidance. From 0 to 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     #[serde(with = "crate::core::number_serializers::option")]

@@ -9,6 +9,15 @@ pub struct SandboxGpuSpot {
     #[serde(default)]
     #[serde(with = "crate::core::number_serializers")]
     pub usd_per_gpu_hour: f64,
+    /// One GPU-hour on spot capacity for a launch without `ports` (eligible for pools without a public Gateway), after your workspace's discount. Present when a non-routed pool offers a lower price than `usd_per_gpu_hour`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unrouted_usd_per_gpu_hour: Option<f64>,
+    /// Current discounted B300 Spot GPU-hour estimates by selectable region. Omitted when specific regions cannot be selected. Capacity may change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regional_usd_per_gpu_hour: Option<HashMap<String, Option<f64>>>,
+    /// Whether each selectable B300 Spot region has a public Gateway for routed launches (`ports`). When `internet` is true, routed launches with `ports` require a region whose entry is true. Omitted when specific regions cannot be selected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regional_internet: Option<HashMap<String, Option<bool>>>,
     /// Whether one more spot sandbox of this model fits in the spot GPUs free right now on spot machines already launched; null when that is unknown. Spot machines are launched when a spot sandbox waits for one, so `false` does not refuse a create: the sandbox waits `starting` while one is launched, and fails `no_capacity` if none can be launched in time. `true` promises no more than the model's `available` does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub available: Option<bool>,
@@ -33,6 +42,9 @@ impl SandboxGpuSpot {
 #[non_exhaustive]
 pub struct SandboxGpuSpotBuilder {
     usd_per_gpu_hour: Option<f64>,
+    unrouted_usd_per_gpu_hour: Option<f64>,
+    regional_usd_per_gpu_hour: Option<HashMap<String, Option<f64>>>,
+    regional_internet: Option<HashMap<String, Option<bool>>>,
     available: Option<bool>,
     gpu_counts: Option<Vec<i64>>,
     internet: Option<bool>,
@@ -42,6 +54,21 @@ pub struct SandboxGpuSpotBuilder {
 impl SandboxGpuSpotBuilder {
     pub fn usd_per_gpu_hour(mut self, value: f64) -> Self {
         self.usd_per_gpu_hour = Some(value);
+        self
+    }
+
+    pub fn unrouted_usd_per_gpu_hour(mut self, value: f64) -> Self {
+        self.unrouted_usd_per_gpu_hour = Some(value);
+        self
+    }
+
+    pub fn regional_usd_per_gpu_hour(mut self, value: HashMap<String, Option<f64>>) -> Self {
+        self.regional_usd_per_gpu_hour = Some(value);
+        self
+    }
+
+    pub fn regional_internet(mut self, value: HashMap<String, Option<bool>>) -> Self {
+        self.regional_internet = Some(value);
         self
     }
 
@@ -71,6 +98,9 @@ impl SandboxGpuSpotBuilder {
     pub fn build(self) -> Result<SandboxGpuSpot, BuildError> {
         Ok(SandboxGpuSpot {
             usd_per_gpu_hour: self.usd_per_gpu_hour.ok_or_else(|| BuildError::missing_field("usd_per_gpu_hour"))?,
+            unrouted_usd_per_gpu_hour: self.unrouted_usd_per_gpu_hour,
+            regional_usd_per_gpu_hour: self.regional_usd_per_gpu_hour,
+            regional_internet: self.regional_internet,
             available: self.available,
             gpu_counts: self.gpu_counts,
             internet: self.internet,

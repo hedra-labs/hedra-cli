@@ -1,6 +1,6 @@
 //! Sandbox names and ids, and resolving a name to one sandbox.
 
-use hedra_cli_sdk::api::Sandbox;
+use hedra_cli_sdk::api::{GetQueryRequest, Sandbox};
 
 use super::api::{attempt, Api, CallError, ATTEMPT};
 use super::error::Failure;
@@ -10,8 +10,10 @@ const ID_PREFIX: &str = "sandbox_";
 const MAX_NAME_LENGTH: usize = 32;
 /// The static segments under `/sandboxes`, which the create route refuses as
 /// names: `GET /sandboxes/gpus` is the GPU list, not a sandbox named `gpus`.
-const RESERVED_NAMES: [&str; 5] = [
+const RESERVED_NAMES: [&str; 7] = [
+    "capacity-reservation",
     "environment-variables",
+    "gpu-prices",
     "gpus",
     "quota",
     "secrets",
@@ -107,7 +109,12 @@ pub(crate) async fn resolve_replica(
     }
     let s = match target {
         Target::Name(name) => resolve_name(api, name).await?,
-        Target::Id(id) => match attempt(ATTEMPT, api.client.get(id, None)).await {
+        Target::Id(id) => match attempt(
+            ATTEMPT,
+            api.client.get(id, &GetQueryRequest::default(), None),
+        )
+        .await
+        {
             Ok(s) => s,
             Err(e) if e.transient() || matches!(e, CallError::Unreadable(_)) => {
                 return Ok(id.clone())
@@ -124,9 +131,12 @@ pub(crate) async fn resolve_replica(
 /// `GET /sandboxes/{name}`, which answers the caller's live sandbox of that
 /// name, else the newest, else Not found.
 pub(crate) async fn resolve_name(api: &Api, name: &str) -> Result<Sandbox, Failure> {
-    attempt(ATTEMPT, api.client.get(name, None))
-        .await
-        .map_err(|e| e.failure(Some(name)))
+    attempt(
+        ATTEMPT,
+        api.client.get(name, &GetQueryRequest::default(), None),
+    )
+    .await
+    .map_err(|e| e.failure(Some(name)))
 }
 
 #[cfg(test)]

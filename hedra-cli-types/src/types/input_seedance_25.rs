@@ -13,8 +13,6 @@ pub struct InputSeedance25 {
     pub prompt: String,
     /// Output aspect ratio.
     pub aspect_ratio: InputSeedance25AspectRatio,
-    /// Output resolution.
-    pub resolution: InputSeedance25Resolution,
     /// Duration in ms.
     #[serde(default)]
     pub duration_ms: i64,
@@ -36,6 +34,8 @@ pub struct InputSeedance25 {
     /// Reference audios. 1 to 10 audio files, each at most 104.8 MB, at most 30.15s in total.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audios: Option<Vec<InputSeedance25AudiosItem>>,
+    /// Output resolution.
+    pub resolution: InputSeedance25Resolution,
 }
 
 impl InputSeedance25 {
@@ -50,7 +50,6 @@ pub struct InputSeedance25Builder {
     num_outputs: Option<i64>,
     prompt: Option<String>,
     aspect_ratio: Option<InputSeedance25AspectRatio>,
-    resolution: Option<InputSeedance25Resolution>,
     duration_ms: Option<i64>,
     generate_audio: Option<bool>,
     start_image: Option<InputSeedance25StartImage>,
@@ -58,6 +57,7 @@ pub struct InputSeedance25Builder {
     images: Option<Vec<InputSeedance25ImagesItem>>,
     videos: Option<Vec<InputSeedance25VideosItem>>,
     audios: Option<Vec<InputSeedance25AudiosItem>>,
+    resolution: Option<InputSeedance25Resolution>,
 }
 
 impl InputSeedance25Builder {
@@ -73,11 +73,6 @@ impl InputSeedance25Builder {
 
     pub fn aspect_ratio(mut self, value: InputSeedance25AspectRatio) -> Self {
         self.aspect_ratio = Some(value);
-        self
-    }
-
-    pub fn resolution(mut self, value: InputSeedance25Resolution) -> Self {
-        self.resolution = Some(value);
         self
     }
 
@@ -116,18 +111,22 @@ impl InputSeedance25Builder {
         self
     }
 
+    pub fn resolution(mut self, value: InputSeedance25Resolution) -> Self {
+        self.resolution = Some(value);
+        self
+    }
+
     /// Consumes the builder and constructs a [`InputSeedance25`].
     /// This method will fail if any of the following fields are not set:
     /// - [`prompt`](InputSeedance25Builder::prompt)
     /// - [`aspect_ratio`](InputSeedance25Builder::aspect_ratio)
-    /// - [`resolution`](InputSeedance25Builder::resolution)
     /// - [`duration_ms`](InputSeedance25Builder::duration_ms)
+    /// - [`resolution`](InputSeedance25Builder::resolution)
     pub fn build(self) -> Result<InputSeedance25, BuildError> {
         Ok(InputSeedance25 {
             num_outputs: self.num_outputs,
             prompt: self.prompt.ok_or_else(|| BuildError::missing_field("prompt"))?,
             aspect_ratio: self.aspect_ratio.ok_or_else(|| BuildError::missing_field("aspect_ratio"))?,
-            resolution: self.resolution.ok_or_else(|| BuildError::missing_field("resolution"))?,
             duration_ms: self.duration_ms.ok_or_else(|| BuildError::missing_field("duration_ms"))?,
             generate_audio: self.generate_audio,
             start_image: self.start_image,
@@ -135,6 +134,7 @@ impl InputSeedance25Builder {
             images: self.images,
             videos: self.videos,
             audios: self.audios,
+            resolution: self.resolution.ok_or_else(|| BuildError::missing_field("resolution"))?,
         })
     }
 }

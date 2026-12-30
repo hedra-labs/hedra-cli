@@ -5,13 +5,13 @@ use super::*;
 /// Model-specific inputs for `elevenlabs-music`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq, Hash)]
 pub struct InputElevenlabsMusic {
-    /// Generation prompt.
+    /// Generation prompt. At most 4100 characters.
     #[serde(default)]
     pub prompt: String,
     /// Length of the generated track, in milliseconds. Billed as whole seconds, rounded up. From 3000 to 600000.
     #[serde(default)]
     pub duration_ms: i64,
-    /// Words for the track to sing. Sent to the provider inside the prompt, which reads lyrics from the prompt text and places them across the requested length. Cannot be combined with `force_instrumental`. At most 10000 characters.
+    /// Words for the track to sing. Sent to the provider inside the prompt, which reads lyrics from the prompt text and places them across the requested length. With `lyrics` set, `prompt` and `lyrics` together hold at most 4090 characters. Cannot be combined with `force_instrumental`. At most 10000 characters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lyrics: Option<String>,
     /// Compose without vocals.

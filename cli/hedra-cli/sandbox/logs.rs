@@ -201,9 +201,14 @@ fn phase(s: &Sandbox, replica: i64) -> Phase {
 
 impl Logs<'_> {
     async fn get(&self, id: &str) -> Result<Sandbox, Failure> {
-        attempt(ATTEMPT, self.api.client.get(id, None))
-            .await
-            .map_err(|e| e.failure(Some(&self.name)))
+        attempt(
+            ATTEMPT,
+            self.api
+                .client
+                .get(id, &hedra_cli_sdk::api::GetQueryRequest::default(), None),
+        )
+        .await
+        .map_err(|e| e.failure(Some(&self.name)))
     }
 
     async fn run(&mut self, target: &Target) -> Ended {
@@ -242,7 +247,13 @@ impl Logs<'_> {
             let s = if let Some(s) = catching_up.take() {
                 s
             } else {
-                let read = attempt(ATTEMPT, self.api.client.get(&id, None)).await;
+                let read = attempt(
+                    ATTEMPT,
+                    self.api
+                        .client
+                        .get(&id, &hedra_cli_sdk::api::GetQueryRequest::default(), None),
+                )
+                .await;
                 match (read, waited.take()) {
                     (Ok(s), _) => s,
                     // After a failed start wait, a read that fails goes on

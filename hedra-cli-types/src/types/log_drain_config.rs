@@ -35,10 +35,10 @@ pub struct LogDrainConfig {
     /// HTTP status of the last failed batch; null when it never got a response.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_failure_status: Option<i64>,
-    /// Why the most recent batch delivery failed, in the same error envelope `GET /jobs/{job_id}` returns for a failed job: a stable `code` from the shared error vocabulary, a fixed operator-facing `message`, and `retryable`. Null while no batch has failed, and cleared on the next success. Destination URLs, headers, credentials, response bodies, and internal exception text are never included. `retryable` describes the condition, not what Hedra did: every failed batch is requeued until the drain auto-disables, so it answers whether fixing the destination and re-enabling is likely to help. Drains that last failed before this field became structured report `UNKNOWN`.
+    /// Why the most recent batch delivery failed, in the same error envelope `GET /jobs/{job_id}` returns for a failed job: a stable `code` from the shared error vocabulary, a fixed operator-facing `message`, and `retryable`. Null while no batch has failed, and cleared on the next success. Destination URLs, headers, credentials, response bodies, and internal exception text are never included. `retryable` describes the condition, not what Hedra did: destination failures are requeued until the drain auto-disables after five consecutive failures, while Hedra-side `INTERNAL` preparation failures do not count toward the five failures and retry until the rows expire, so `retryable` answers whether fixing the destination and re-enabling is likely to help. `FAILED_PRECONDITION` covers disallowed or malformed URLs. Drains that last failed before this field became structured report `UNKNOWN`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<ErrorEnvelope>,
-    /// Why the drain is off (`consecutive_failures` for auto-disable, `disabled_by_user`); null while enabled.
+    /// Why the drain is off (`consecutive_failures` for auto-disable, `disabled_by_user`, or `api_key_revoked` when revoking or deleting the API key that last changed the drain disabled it); null while enabled. Enable an `api_key_revoked` drain again with a PATCH that sends your own `url`, `headers` and `secret` with `enabled: true`: that key may have set all three, and reads never return the header values or the secret.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled_reason: Option<String>,
     /// ISO-8601 instant the drain was created.

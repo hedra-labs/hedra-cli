@@ -96,15 +96,18 @@ Delete a finished job's outputs, prompt and logs.
 
 Afterwards `GET /v3/jobs/{job_id}` reports each output `EXPIRED`, with no
 prompt and no logs, and `GET /v3/jobs` still lists the job with its model,
-status, timestamps and cost. Another job whose output this job read by
+status, `created_at` and cost. An accepted delete also cancels any
+undelivered webhook for the job (and its redeliver option), even if a later
+purge step returns 503. Another job whose output this job read by
 `asset_id` is unchanged. Deleting a job again returns 204. Any member of
 the job's workspace can delete it, whoever submitted it; another
 member's job outside your credential's workspace returns 404.
 
-Returns 409 `ALREADY_IN_PROGRESS` while the job, or another job that names
-this job's output by `asset_id`, is `IN_QUEUE` or `IN_PROGRESS`; 400
-`INVALID_ARGUMENT` for a voice clone job; and 503 `UNAVAILABLE` when Hedra
-could not finish deleting the job. Retry the request to finish it.
+Returns 409 `ALREADY_IN_PROGRESS` while the job, or another job that reads
+this job's output or one of its uploaded inputs by `asset_id`, is
+`IN_QUEUE` or `IN_PROGRESS`; 400 `INVALID_ARGUMENT` for a voice clone job;
+and 503 `UNAVAILABLE` when Hedra could not finish deleting the job. Retry
+the request to finish it.
 
 `DELETE /jobs/{job_id}`
 
@@ -186,18 +189,6 @@ Submits an asynchronous job and returns `202` with a job id. Fetch the result at
 | Flag | Type | Required | Description |
 |------|------|----------|-------------|
 | `--model` | `string` | Yes | The model's public id (`GET /v3/models`). |
-| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
-
-#### `hedra-cli jobs submit-creatify-aurora`
-
-Create high-fidelity speaking or singing avatar videos.
-
-Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
-
-`POST /models/creatify-aurora`
-
-| Flag | Type | Required | Description |
-|------|------|----------|-------------|
 | `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
 
 #### `hedra-cli jobs submit-elevenlabs-audio-isolation`
@@ -294,11 +285,23 @@ Submits an asynchronous job and returns `202` with a job id. Fetch the result at
 
 #### `hedra-cli jobs submit-elevenlabs-v3`
 
-The most expressive ElevenLabs voice — emotional range and delivery cues for performance, not just narration.
+Expressive speech with emotional range and delivery cues.
 
 Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
 
 `POST /models/elevenlabs-v3`
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
+
+#### `hedra-cli jobs submit-elevenlabs-v4`
+
+Speech in 90+ languages with expressive delivery and audio tags.
+
+Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+
+`POST /models/elevenlabs-v4`
 
 | Flag | Type | Required | Description |
 |------|------|----------|-------------|
@@ -602,6 +605,30 @@ Submits an asynchronous job and returns `202` with a job id. Fetch the result at
 |------|------|----------|-------------|
 | `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
 
+#### `hedra-cli jobs submit-gpt-image-2-6-flare`
+
+OpenAI's GPT Image 2.6 Flare with high rendering quality.
+
+Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+
+`POST /models/gpt-image-2.6-flare`
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
+
+#### `hedra-cli jobs submit-gpt-image-2-6-sunburst`
+
+OpenAI's GPT Image 2.6 Sunburst with high rendering quality.
+
+Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+
+`POST /models/gpt-image-2.6-sunburst`
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
+
 #### `hedra-cli jobs submit-grok-imagine`
 
 Grok's take on a prompt — punchy, irreverent stills, in everything from ultrawide to tall.
@@ -638,9 +665,33 @@ Submits an asynchronous job and returns `202` with a job id. Fetch the result at
 |------|------|----------|-------------|
 | `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
 
+#### `hedra-cli jobs submit-happy-wan`
+
+Generate up to 45 seconds of video with optional sound. Guide the shot with a first or last frame, both frames, or a mix of image, video and audio references.
+
+Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+
+`POST /models/happy-wan`
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
+
+#### `hedra-cli jobs submit-happy-wan-prime`
+
+Generate up to 45 seconds of video with optional sound. Guide the shot with a first or last frame, both frames, or a mix of image, video and audio references.
+
+Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+
+`POST /models/happy-wan-prime`
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
+
 #### `hedra-cli jobs submit-hedra-avatar`
 
-Hedra's latest longform avatar model, audio to video will full multi-language support. Perfect for talking and singing video with speaker selection up to 10 minutes long.
+Hosted video inference from a starting image and audio, with outputs up to 10 minutes.
 
 Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
 
@@ -652,7 +703,7 @@ Submits an asynchronous job and returns `202` with a job id. Fetch the result at
 
 #### `hedra-cli jobs submit-hedra-character-3`
 
-Hedra's latest longform avatar model, audio to video will full multi-language support. Perfect for talking and singing video with speaker selection up to 10 minutes long.
+Deprecated. Use Hedra Avatar (hedra-avatar) for new integrations.
 
 Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
 
@@ -705,28 +756,6 @@ Ideogram 4.5 renders accurate typography for posters, logos and designs, and edi
 Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
 
 `POST /models/ideogram-v4-5`
-
-| Flag | Type | Required | Description |
-|------|------|----------|-------------|
-| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
-
-#### `hedra-cli jobs submit-kling-16`
-
-Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
-
-`POST /models/kling-16`
-
-| Flag | Type | Required | Description |
-|------|------|----------|-------------|
-| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
-
-#### `hedra-cli jobs submit-kling-21-master`
-
-Cinema-grade video with striking textures and rich depth.
-
-Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
-
-`POST /models/kling-21-master`
 
 | Flag | Type | Required | Description |
 |------|------|----------|-------------|
@@ -895,6 +924,18 @@ Fast 720p edits of videos up to 20 seconds.
 Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
 
 `POST /models/kling-v4-flash-edit`
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
+
+#### `hedra-cli jobs submit-kling-v45-preview`
+
+Generate up to 45 seconds from text or keyframes. Choose 480p for drafts or 1080p for full resolution.
+
+Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+
+`POST /models/kling-v45-preview`
 
 | Flag | Type | Required | Description |
 |------|------|----------|-------------|
@@ -1104,6 +1145,18 @@ Submits an asynchronous job and returns `202` with a job id. Fetch the result at
 |------|------|----------|-------------|
 | `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
 
+#### `hedra-cli jobs submit-muse-video-2`
+
+Meta video with native sound at 720p for 4 to 30 seconds. Use a start frame or references named @Image1, @Audio1 and @Video1. For synchronized speech, end the prompt on a separate line with: Copy the audio from @Audio1 as is.
+
+Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+
+`POST /models/muse-video-2`
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
+
 #### `hedra-cli jobs submit-nano-banana`
 
 Reference-guided stills that hold a character or product across a set.
@@ -1135,6 +1188,18 @@ Nano Banana 2 with cleaner text and layouts, and characters that stay consistent
 Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
 
 `POST /models/nano-banana-2.1`
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
+
+#### `hedra-cli jobs submit-nano-banana-3`
+
+Google's latest Gemini image model for precise creative control, multi-reference edits, typography, and output up to 8K.
+
+Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+
+`POST /models/nano-banana-3`
 
 | Flag | Type | Required | Description |
 |------|------|----------|-------------|
@@ -1442,6 +1507,18 @@ Submits an asynchronous job and returns `202` with a job id. Fetch the result at
 |------|------|----------|-------------|
 | `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
 
+#### `hedra-cli jobs submit-veed-fabric-20`
+
+Lip-synced talking video from an image and up to five minutes of speech.
+
+Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+
+`POST /models/veed-fabric-20`
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--json` | `JSON` | Yes | Request body as JSON (or use individual body-field flags) |
+
 #### `hedra-cli jobs submit-veed-fabric-h3`
 
 Lip-synced talking video from an image and up to 14 seconds of speech, with a prompt that directs emotion, gestures and the camera.
@@ -1544,17 +1621,32 @@ Submits an asynchronous job and returns `202` with a job id. Fetch the result at
 
 #### `hedra-cli keys list`
 
-List Keys
+List visible API keys for a workspace (metadata only).
+
+Workspace-bound API keys are restricted to their own workspace and receive
+403 if a different `workspace_id` is requested.
 
 `GET /keys`
 
 | Flag | Type | Required | Description |
 |------|------|----------|-------------|
-| `--workspace-id` | `string` | No | List keys of this workspace; omitted means the authenticating key's workspace. |
+| `--workspace-id` | `string` | No | List keys of this workspace; omitted means the authenticating credential's workspace. Workspace-bound API keys may only list keys in their own workspace (other workspace IDs return 403). |
 
 #### `hedra-cli keys revoke`
 
-Revoke Key
+Revoke a key, so it no longer authenticates.
+
+Revoking a key also disables the webhook endpoint and the log drains the
+key last changed: each reads `enabled: false` until you enable it again.
+Re-enable a log drain with a PATCH that sends your own `url`, `headers` and
+`secret` with `enabled: true`: the revoked key may have set all three, and
+reads never return the header values or the secret. Re-enable the
+webhook endpoint with a PUT whose `url` you choose, because the stored
+`url` may be the one the revoked key set.
+
+Workspace-bound API keys may only revoke keys bound to their own workspace;
+attempting to revoke a key in another workspace or an unbound personal key
+returns 404.
 
 `DELETE /keys/{key_id}`
 
@@ -1733,6 +1825,18 @@ OpenAI-compatible Responses API. Each request runs as a chat completion, and is 
 
 ### `hedra-cli sandbox`
 
+#### `hedra-cli sandbox capacity-reservation`
+
+Your workspace's capacity reservation: when it ends, whether it is in
+force now, and for each GPU model it covers, the GPUs reserved for your
+workspace, how many of them are free, and how many your
+capacity-reservation sandboxes hold. Needs `sandboxes:read` and no other
+scope. 404 "Your workspace has no capacity reservation." when it has none,
+including when sandboxes are not available to it. 503 `UNAVAILABLE` when
+your reserved GPUs cannot be read right now; retry.
+
+`GET /sandboxes/capacity-reservation`
+
 #### `hedra-cli sandbox create`
 
 Start one instance per replica. A `lease` sandbox pays its first lease
@@ -1773,6 +1877,17 @@ and its charge so far.
 | Flag | Type | Required | Description |
 |------|------|----------|-------------|
 | `--sandbox` | `string` | Yes | The sandbox's id (`sandbox_<uuid>`), which names any sandbox in your workspace, or its name: your creating, active or stopping sandbox of that name, else your newest. A name is unique only among one creator's sandboxes, so a teammate's sandbox is named by its id. |
+| `--wait-seconds` | `string` | No | Optional long-poll duration in seconds (0 to 30) to wait for a starting sandbox to transition before answering. |
+
+#### `hedra-cli sandbox gpu-prices`
+
+Every GPU model with a list price, each with one offer per pricing
+class, `on_demand` and `spot` only, at list price before any workspace
+discount, then the preview models, which have no price and cannot be created yet. Needs no
+credentials. `GET /sandboxes/gpus` answers your workspace's own prices and
+the GPUs free right now. 404 when sandboxes are not available.
+
+`GET /sandboxes/gpu-prices`
 
 #### `hedra-cli sandbox gpus`
 
@@ -1790,7 +1905,7 @@ Every sandbox in your workspace, whoever created it, or with
 `members=false` only yours, each with its `created_by`, newest first,
 without `instances` and `started_at`: the creating, active and stopping
 ones, or every one with `all=true`. A cursor resumes only under the
-`name`, `all` and `members` it was issued with.
+`name`, `all` and `members` filters it was issued with.
 
 `GET /sandboxes`
 
@@ -1801,6 +1916,44 @@ ones, or every one with `all=true`. A cursor resumes only under the
 | `--name` | `string` | No | Only sandboxes with exactly this name. A name is unique among one creator's creating, active and stopping sandboxes, so without `all=true` the page holds at most one per creator. |
 | `--all` | `boolean` | No | With `true`, sandboxes in every status; with `false`, the default, only creating, active and stopping sandboxes. |
 | `--members` | `boolean` | No | With `true`, the default, every sandbox in your workspace, whoever created it; with `false`, only the sandboxes you created. Any member of the workspace may pass either. |
+
+#### `hedra-cli sandbox pause`
+
+Pause one running replica of a sandbox with no GPU: its memory, its
+disk and its processes are kept. Its instance's `pause_requested_at` is
+set from this answer until the pause ends, and `paused` reads `true`
+once the platform takes the pause, normally within seconds of this
+answer. While paused, its compute is not billed and its disk is, at the
+paused rate `billing.usd_per_hour` shows, and neither its end time nor
+its `stop_after_inactive_seconds` counts, from this pause to its resume;
+`ttl_ends_at` reads null while it is paused, and a resume sets it to the
+resume plus the ttl last set (`ttl_seconds` from the create, or the time
+from a `PATCH` of `ttl_ends_at` to the end it set).
+A pause the platform does not take is
+abandoned after at most 70 minutes; the sandbox runs meanwhile, billed
+as running up to its `ttl_ends_at` and not past it, and its end time
+stays where it was. Only a sandbox created while pause was available
+can be paused; one created without pause support, and one whose `ttl_ends_at` has passed, answer HTTP 400 `FAILED_PRECONDITION`.
+`POST /v3/sandboxes/{sandbox}/resume` resumes it; so does a
+request to its `url` and a session with `sandbox:write` or
+`sandbox:exec`, which a session request without `scopes` mints for a
+key holding `sandboxes:write` or `sandboxes:exec`, so a client built
+before `scopes` existed resumes a paused sandbox when it reads its logs.
+`GET .../logs` and a session with `sandbox:read` alone do not resume
+it. A paused sandbox still stops at its lease's end if the wallet cannot
+pay one lease at the compute rate, and stops when you stop it. A
+workspace may pause 25 sandboxes at once and then one every 7.2 seconds;
+past that the pause answers HTTP 429 with `Retry-After`. A sandbox with
+a GPU cannot be paused; stop it instead. Pausing a replica whose pause
+is already asked for changes nothing. Any sandbox in your workspace,
+whoever created it.
+
+`POST /sandboxes/{sandbox}/pause`
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--sandbox` | `string` | Yes | The sandbox's id (`sandbox_<uuid>`), which names any sandbox in your workspace, or its name: your creating, active or stopping sandbox of that name, else your newest. A name is unique only among one creator's sandboxes, so a teammate's sandbox is named by its id. |
+| `--replica` | `integer` | No | The instance's replica number, from 0. |
 
 #### `hedra-cli sandbox quota`
 
@@ -1832,6 +1985,27 @@ it.
 | `--sandbox` | `string` | Yes | The sandbox's id (`sandbox_<uuid>`), which names any sandbox in your workspace, or its name: your creating, active or stopping sandbox of that name, else your newest. A name is unique only among one creator's sandboxes, so a teammate's sandbox is named by its id. |
 | `--replica` | `integer` | No | The instance's replica number, from 0. |
 
+#### `hedra-cli sandbox resume`
+
+Resume one paused replica where it was paused, or end a pause not yet
+taken. Available whenever the sandbox is, even while pause is not. After
+a pause the platform took, `ttl_ends_at` becomes the resume plus the ttl
+last set (`ttl_seconds` from the create, or the time from a `PATCH` of
+`ttl_ends_at` to the end it set), moving a few
+seconds later once the platform records the guest's resume; after a pause
+it did not take, the end time is where it was. The clock inside the
+sandbox may be behind until it resyncs. When temporarily unavailable,
+the resume answers HTTP 503; send it again after `Retry-After`. Resuming
+a replica that is not paused changes nothing. Any sandbox in your
+workspace, whoever created it.
+
+`POST /sandboxes/{sandbox}/resume`
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--sandbox` | `string` | Yes | The sandbox's id (`sandbox_<uuid>`), which names any sandbox in your workspace, or its name: your creating, active or stopping sandbox of that name, else your newest. A name is unique only among one creator's sandboxes, so a teammate's sandbox is named by its id. |
+| `--replica` | `integer` | No | The instance's replica number, from 0. |
+
 #### `hedra-cli sandbox rotate-signing-key`
 
 Revoke every session JWT and endpoint token of your workspace's
@@ -1855,11 +2029,7 @@ last.
 
 #### `hedra-cli sandbox session`
 
-A short-lived session JWT for one instance of an `active` sandbox,
-to open `Logs` streams on the broker at `broker_url`; `PortForward` too
-when the key holds `sandboxes:write`, and `Exec` and `Invoke` when it
-holds `sandboxes:exec`. Mint a new one for each stream opened after
-`expires_at`.
+A short-lived session JWT for one instance of an `active` sandbox, to open `Logs` streams on the broker at `broker_url`; `PortForward` too when the key holds `sandboxes:write`, and `Exec` and `Invoke` when it holds `sandboxes:exec`. Pass `scopes` to mint fewer. A session that can open `PortForward`, `Exec` or `Invoke` resumes a paused sandbox; one with `sandbox:read` alone does not. A client built before the session request's `scopes` sends none, so it is minted every scope the key holds and resumes a paused sandbox when it reads its logs with a key holding `sandboxes:write` or `sandboxes:exec`. Mint a new one for each stream opened after `expires_at`.
 
 `POST /sandboxes/{sandbox}/session`
 
@@ -1867,6 +2037,7 @@ holds `sandboxes:exec`. Mint a new one for each stream opened after
 |------|------|----------|-------------|
 | `--sandbox` | `string` | Yes | The sandbox's id (`sandbox_<uuid>`), which names any sandbox in your workspace, or its name: your creating, active or stopping sandbox of that name, else your newest. A name is unique only among one creator's sandboxes, so a teammate's sandbox is named by its id. |
 | `--replica` | `integer` | No | The instance's replica number, from 0. |
+| `--json` | `JSON` | No | Request body as JSON (or use individual body-field flags) |
 
 #### `hedra-cli sandbox stop`
 
@@ -1905,14 +2076,25 @@ and browsers reach it at `url`.
 
 #### `hedra-cli sandbox update`
 
-Move a `creating` or `active` `lease` sandbox's end time, earlier or later, to
-any time after now and at most 365 days ahead, or remove it with `null`.
+Move a `creating` or `active` `lease` sandbox's end time earlier or later, or remove it with `null`.
+A new end time must be later than now and at most 365 days ahead.
+A sandbox that can be paused accepts any time after now (earlier or later).
+For a sandbox that cannot be paused, it can equal the current paid lease
+end, and an earlier time inside that lease returns HTTP 400
+`INVALID_ARGUMENT` with the minimum timestamp.
 A `capacity_reservation` sandbox answers HTTP 400 `FAILED_PRECONDITION`
 for either operation; stop it with `POST /v3/sandboxes/{sandbox}/stop`.
-The charge ends at `ttl_ends_at`, and the sandbox stops within about
-twenty minutes after it. Endpoint tokens keep working: each lasts 30 days
-whatever the end time. Any sandbox in your workspace, whoever created
-it.
+The sandbox stops within about twenty minutes after `ttl_ends_at`. A
+sandbox that can be paused stops about 2 minutes after its end instead,
+and the time past the end is never charged. For such a sandbox, this
+answers HTTP 400 `FAILED_PRECONDITION` while it is paused or a pause or a
+resume is in progress, and once its `ttl_ends_at` has passed. A resume
+sets its `ttl_ends_at` to the resume plus the ttl last set (`ttl_seconds`
+from the create, or the time from a `PATCH` of `ttl_ends_at` to the end it
+set). `null` clears the end time until a later
+`PATCH` sets one. Endpoint
+tokens keep working: each lasts 30 days whatever the end time. Any
+sandbox in your workspace, whoever created it.
 
 `PATCH /sandboxes/{sandbox}`
 

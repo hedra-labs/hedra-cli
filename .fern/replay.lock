@@ -438,14 +438,20 @@ generations:
     cli_version: unknown
     generator_versions:
       fernapi/fern-cli-generator: 0.42.3
-current_generation: e7201929fa2c94388f5606c4fd94b589197047ad
+  - commit_sha: 6795016c23877cda064e313c3b96022f6ec9e547
+    tree_hash: 09cad6c68219835a01982c4b6b4a7bc6867bc86f
+    timestamp: 2026-12-30T12:38:25.019Z
+    cli_version: unknown
+    generator_versions:
+      fernapi/fern-cli-generator: 0.42.3
+current_generation: 6795016c23877cda064e313c3b96022f6ec9e547
 patches:
   - id: patch-d871322c
     content_hash: sha256:b6528bbfadb1d6b6d24ac20f2778f2a5c31fb41469f6068a7ab40b19a8a0c5bf
     original_commit: d871322c8674e92853a9cf1aec8b2cab60beb341
     original_message: "test: prove what headers a server actually receives from the CLI (#53)"
     original_author: Mihai Claudiu Toader <mihai@hedra.com>
-    base_generation: e7201929fa2c94388f5606c4fd94b589197047ad
+    base_generation: 6795016c23877cda064e313c3b96022f6ec9e547
     files:
       - docs/superpowers/plans/2026-08-10-wire-contract-harness.md
       - docs/superpowers/specs/2026-08-10-wire-contract-harness-design.md
@@ -2295,7 +2301,7 @@ patches:
     original_commit: 9784c08053b70839c12fa328ed0a316a22cfdfa0
     original_message: "fix(auth): repair the auth and workspace regressions from PR #102 (#104)"
     original_author: Mihai Claudiu Toader <mihai@hedra.com>
-    base_generation: e7201929fa2c94388f5606c4fd94b589197047ad
+    base_generation: 6795016c23877cda064e313c3b96022f6ec9e547
     files:
       - src/auth/login.rs
     patch_content: |
@@ -22880,7 +22886,7 @@ patches:
     original_commit: 5a252bd92036891e2f68270f6791f9fd86dbfe21
     original_message: "feat(cli): accept bare asset ids and URLs in media-reference flags (#162)"
     original_author: Mihai Claudiu Toader <mihai@hedra.com>
-    base_generation: e7201929fa2c94388f5606c4fd94b589197047ad
+    base_generation: 6795016c23877cda064e313c3b96022f6ec9e547
     files:
       - src/openapi/executor.rs
     patch_content: |

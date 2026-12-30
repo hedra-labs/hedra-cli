@@ -430,12 +430,25 @@ fn update_patches_the_end_time() {
 }
 
 #[test]
-fn update_requires_an_end_time_without_sending() {
-    let outcome = run(&["sandbox", "update", "--sandbox", "train"], ok(sandbox()));
+fn update_leaves_empty_patch_validation_to_the_api() {
+    let message = "At least one field must be provided.";
+    let outcome = run(
+        &["sandbox", "update", "--sandbox", "train"],
+        vec![ResponseTemplate::new(400).set_body_json(json!({
+            "error": {"type": "INVALID_ARGUMENT", "message": message}
+        }))],
+    );
     assert!(!outcome.out.status.success(), "{}", outcome.output_text());
-    assert!(outcome.requests.is_empty(), "{}", outcome.output_text());
+    let request = outcome.request();
+    assert_eq!(request.method.as_str(), "PATCH");
+    assert_eq!(request.url.path(), "/sandboxes/train");
     assert!(
-        outcome.output_text().contains("ttl_ends_at"),
+        request.body.is_empty(),
+        "expected empty PATCH body, got {:?}",
+        String::from_utf8_lossy(&request.body)
+    );
+    assert!(
+        outcome.output_text().contains(message),
         "{}",
         outcome.output_text()
     );

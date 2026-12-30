@@ -64,7 +64,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -170,7 +170,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -188,15 +188,18 @@ impl JobsClient {
     ///
     /// Afterwards `GET /v3/jobs/{job_id}` reports each output `EXPIRED`, with no
     /// prompt and no logs, and `GET /v3/jobs` still lists the job with its model,
-    /// status, timestamps and cost. Another job whose output this job read by
+    /// status, `created_at` and cost. An accepted delete also cancels any
+    /// undelivered webhook for the job (and its redeliver option), even if a later
+    /// purge step returns 503. Another job whose output this job read by
     /// `asset_id` is unchanged. Deleting a job again returns 204. Any member of
     /// the job's workspace can delete it, whoever submitted it; another
     /// member's job outside your credential's workspace returns 404.
     ///
-    /// Returns 409 `ALREADY_IN_PROGRESS` while the job, or another job that names
-    /// this job's output by `asset_id`, is `IN_QUEUE` or `IN_PROGRESS`; 400
-    /// `INVALID_ARGUMENT` for a voice clone job; and 503 `UNAVAILABLE` when Hedra
-    /// could not finish deleting the job. Retry the request to finish it.
+    /// Returns 409 `ALREADY_IN_PROGRESS` while the job, or another job that reads
+    /// this job's output or one of its uploaded inputs by `asset_id`, is
+    /// `IN_QUEUE` or `IN_PROGRESS`; 400 `INVALID_ARGUMENT` for a voice clone job;
+    /// and 503 `UNAVAILABLE` when Hedra could not finish deleting the job. Retry
+    /// the request to finish it.
     ///
     /// # Arguments
     ///
@@ -231,7 +234,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -279,7 +282,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -329,7 +332,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -436,7 +439,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -447,81 +450,6 @@ impl JobsClient {
                 None,
                 options,
                 Some("[STREAM_DONE]".to_string()),
-            )
-            .await
-    }
-
-    /// Create high-fidelity speaking or singing avatar videos.
-    ///
-    /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
-    ///
-    /// # Arguments
-    ///
-    /// * `options` - Additional request options such as headers, timeout, etc.
-    ///
-    /// # Returns
-    ///
-    /// JSON response from the API
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use hedra_cli_sdk::prelude::*;
-    ///
-    /// #[tokio::main]
-    /// async fn main() {
-    ///     let config = ClientConfig {
-    ///         token: Some("<token>".to_string()),
-    ///         ..Default::default()
-    ///     };
-    ///     let client = HedraCliClient::new(config).expect("Failed to build client");
-    ///     client
-    ///         .jobs
-    ///         .submit_creatify_aurora(
-    ///             &SubmitBodyCreatifyAurora {
-    ///                 input: InputCreatifyAurora {
-    ///                     num_outputs: None,
-    ///                     prompt: None,
-    ///                     resolution: InputCreatifyAuroraResolution::FourHundredEightyP,
-    ///                     start_image: InputCreatifyAuroraStartImage::URL {
-    ///                         data: InputCreatifyAuroraStartImageURL {
-    ///                             url: "url".to_string(),
-    ///                             ..Default::default()
-    ///                         },
-    ///                     },
-    ///                     audio: InputCreatifyAuroraAudio::URL {
-    ///                         data: InputCreatifyAuroraAudioURL {
-    ///                             url: "url".to_string(),
-    ///                             ..Default::default()
-    ///                         },
-    ///                     },
-    ///                 },
-    ///                 webhook: None,
-    ///             },
-    ///             None,
-    ///         )
-    ///         .await;
-    /// }
-    /// ```
-    pub async fn submit_creatify_aurora(
-        &self,
-        request: &SubmitBodyCreatifyAurora,
-        options: Option<RequestOptions>,
-    ) -> Result<SubmitResponse, ApiError> {
-        let options = {
-            let mut o = options.unwrap_or_default();
-            o.additional_headers
-                .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
-            Some(o)
-        };
-        self.http_client
-            .execute_request(
-                Method::POST,
-                "models/creatify-aurora",
-                Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
-                None,
-                options,
             )
             .await
     }
@@ -578,7 +506,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -643,7 +571,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -706,7 +634,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -769,7 +697,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -834,7 +762,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -897,7 +825,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -960,7 +888,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1023,7 +951,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1037,7 +965,7 @@ impl JobsClient {
             .await
     }
 
-    /// The most expressive ElevenLabs voice — emotional range and delivery cues for performance, not just narration.
+    /// Expressive speech with emotional range and delivery cues.
     ///
     /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
     ///
@@ -1086,13 +1014,76 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
             .execute_request(
                 Method::POST,
                 "models/elevenlabs-v3",
+                Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
+                None,
+                options,
+            )
+            .await
+    }
+
+    /// Speech in 90+ languages with expressive delivery and audio tags.
+    ///
+    /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - Additional request options such as headers, timeout, etc.
+    ///
+    /// # Returns
+    ///
+    /// JSON response from the API
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use hedra_cli_sdk::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let config = ClientConfig {
+    ///         token: Some("<token>".to_string()),
+    ///         ..Default::default()
+    ///     };
+    ///     let client = HedraCliClient::new(config).expect("Failed to build client");
+    ///     client
+    ///         .jobs
+    ///         .submit_elevenlabs_v4(
+    ///             &SubmitBodyElevenlabsV4 {
+    ///                 input: InputElevenlabsV4 {
+    ///                     text: "text".to_string(),
+    ///                     voice_id: "voice_id".to_string(),
+    ///                     ..Default::default()
+    ///                 },
+    ///                 webhook: None,
+    ///             },
+    ///             None,
+    ///         )
+    ///         .await;
+    /// }
+    /// ```
+    pub async fn submit_elevenlabs_v4(
+        &self,
+        request: &SubmitBodyElevenlabsV4,
+        options: Option<RequestOptions>,
+    ) -> Result<SubmitResponse, ApiError> {
+        let options = {
+            let mut o = options.unwrap_or_default();
+            o.additional_headers
+                .entry("X-Hedra-Spec-Version".to_string())
+                .or_insert_with(|| "3.29.3".to_string());
+            Some(o)
+        };
+        self.http_client
+            .execute_request(
+                Method::POST,
+                "models/elevenlabs-v4",
                 Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
                 None,
                 options,
@@ -1153,7 +1144,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1220,7 +1211,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1287,7 +1278,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1355,7 +1346,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1421,7 +1412,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1488,7 +1479,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1556,7 +1547,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1624,7 +1615,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1693,7 +1684,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1755,7 +1746,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1825,7 +1816,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1895,7 +1886,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -1964,7 +1955,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2034,7 +2025,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2104,7 +2095,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2171,7 +2162,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2239,7 +2230,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2307,7 +2298,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2375,13 +2366,149 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
             .execute_request(
                 Method::POST,
                 "models/gpt-image-2.5-sunburst",
+                Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
+                None,
+                options,
+            )
+            .await
+    }
+
+    /// OpenAI's GPT Image 2.6 Flare with high rendering quality.
+    ///
+    /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - Additional request options such as headers, timeout, etc.
+    ///
+    /// # Returns
+    ///
+    /// JSON response from the API
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use hedra_cli_sdk::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let config = ClientConfig {
+    ///         token: Some("<token>".to_string()),
+    ///         ..Default::default()
+    ///     };
+    ///     let client = HedraCliClient::new(config).expect("Failed to build client");
+    ///     client
+    ///         .jobs
+    ///         .submit_gpt_image26flare(
+    ///             &SubmitBodyGptImage26Flare {
+    ///                 input: InputGptImage26Flare {
+    ///                     prompt: "prompt".to_string(),
+    ///                     num_outputs: None,
+    ///                     enhance_prompt: None,
+    ///                     aspect_ratio: InputGptImage26FlareAspectRatio::Sixteen9,
+    ///                     resolution: InputGptImage26FlareResolution::OneK,
+    ///                     output_format: None,
+    ///                     images: None,
+    ///                     quality: None,
+    ///                 },
+    ///                 webhook: None,
+    ///             },
+    ///             None,
+    ///         )
+    ///         .await;
+    /// }
+    /// ```
+    pub async fn submit_gpt_image26flare(
+        &self,
+        request: &SubmitBodyGptImage26Flare,
+        options: Option<RequestOptions>,
+    ) -> Result<SubmitResponse, ApiError> {
+        let options = {
+            let mut o = options.unwrap_or_default();
+            o.additional_headers
+                .entry("X-Hedra-Spec-Version".to_string())
+                .or_insert_with(|| "3.29.3".to_string());
+            Some(o)
+        };
+        self.http_client
+            .execute_request(
+                Method::POST,
+                "models/gpt-image-2.6-flare",
+                Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
+                None,
+                options,
+            )
+            .await
+    }
+
+    /// OpenAI's GPT Image 2.6 Sunburst with high rendering quality.
+    ///
+    /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - Additional request options such as headers, timeout, etc.
+    ///
+    /// # Returns
+    ///
+    /// JSON response from the API
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use hedra_cli_sdk::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let config = ClientConfig {
+    ///         token: Some("<token>".to_string()),
+    ///         ..Default::default()
+    ///     };
+    ///     let client = HedraCliClient::new(config).expect("Failed to build client");
+    ///     client
+    ///         .jobs
+    ///         .submit_gpt_image26sunburst(
+    ///             &SubmitBodyGptImage26Sunburst {
+    ///                 input: InputGptImage26Sunburst {
+    ///                     prompt: "prompt".to_string(),
+    ///                     num_outputs: None,
+    ///                     enhance_prompt: None,
+    ///                     aspect_ratio: InputGptImage26SunburstAspectRatio::Sixteen9,
+    ///                     resolution: InputGptImage26SunburstResolution::OneK,
+    ///                     output_format: None,
+    ///                     images: None,
+    ///                     quality: None,
+    ///                 },
+    ///                 webhook: None,
+    ///             },
+    ///             None,
+    ///         )
+    ///         .await;
+    /// }
+    /// ```
+    pub async fn submit_gpt_image26sunburst(
+        &self,
+        request: &SubmitBodyGptImage26Sunburst,
+        options: Option<RequestOptions>,
+    ) -> Result<SubmitResponse, ApiError> {
+        let options = {
+            let mut o = options.unwrap_or_default();
+            o.additional_headers
+                .entry("X-Hedra-Spec-Version".to_string())
+                .or_insert_with(|| "3.29.3".to_string());
+            Some(o)
+        };
+        self.http_client
+            .execute_request(
+                Method::POST,
+                "models/gpt-image-2.6-sunburst",
                 Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
                 None,
                 options,
@@ -2437,7 +2564,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2504,7 +2631,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2572,7 +2699,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2586,7 +2713,149 @@ impl JobsClient {
             .await
     }
 
-    /// Hedra's latest longform avatar model, audio to video will full multi-language support. Perfect for talking and singing video with speaker selection up to 10 minutes long.
+    /// Generate up to 45 seconds of video with optional sound. Guide the shot with a first or last frame, both frames, or a mix of image, video and audio references.
+    ///
+    /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - Additional request options such as headers, timeout, etc.
+    ///
+    /// # Returns
+    ///
+    /// JSON response from the API
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use hedra_cli_sdk::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let config = ClientConfig {
+    ///         token: Some("<token>".to_string()),
+    ///         ..Default::default()
+    ///     };
+    ///     let client = HedraCliClient::new(config).expect("Failed to build client");
+    ///     client
+    ///         .jobs
+    ///         .submit_happy_wan(
+    ///             &SubmitBodyHappyWan {
+    ///                 input: InputHappyWan {
+    ///                     num_outputs: None,
+    ///                     prompt: "prompt".to_string(),
+    ///                     aspect_ratio: InputHappyWanAspectRatio::One1,
+    ///                     resolution: InputHappyWanResolution::FourHundredEightyP,
+    ///                     duration_ms: 1,
+    ///                     generate_audio: None,
+    ///                     start_image: None,
+    ///                     end_image: None,
+    ///                     images: None,
+    ///                     videos: None,
+    ///                     audios: None,
+    ///                 },
+    ///                 webhook: None,
+    ///             },
+    ///             None,
+    ///         )
+    ///         .await;
+    /// }
+    /// ```
+    pub async fn submit_happy_wan(
+        &self,
+        request: &SubmitBodyHappyWan,
+        options: Option<RequestOptions>,
+    ) -> Result<SubmitResponse, ApiError> {
+        let options = {
+            let mut o = options.unwrap_or_default();
+            o.additional_headers
+                .entry("X-Hedra-Spec-Version".to_string())
+                .or_insert_with(|| "3.29.3".to_string());
+            Some(o)
+        };
+        self.http_client
+            .execute_request(
+                Method::POST,
+                "models/happy-wan",
+                Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
+                None,
+                options,
+            )
+            .await
+    }
+
+    /// Generate up to 45 seconds of video with optional sound. Guide the shot with a first or last frame, both frames, or a mix of image, video and audio references.
+    ///
+    /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - Additional request options such as headers, timeout, etc.
+    ///
+    /// # Returns
+    ///
+    /// JSON response from the API
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use hedra_cli_sdk::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let config = ClientConfig {
+    ///         token: Some("<token>".to_string()),
+    ///         ..Default::default()
+    ///     };
+    ///     let client = HedraCliClient::new(config).expect("Failed to build client");
+    ///     client
+    ///         .jobs
+    ///         .submit_happy_wan_prime(
+    ///             &SubmitBodyHappyWanPrime {
+    ///                 input: InputHappyWanPrime {
+    ///                     num_outputs: None,
+    ///                     prompt: "prompt".to_string(),
+    ///                     aspect_ratio: InputHappyWanPrimeAspectRatio::One1,
+    ///                     resolution: InputHappyWanPrimeResolution::FourHundredEightyP,
+    ///                     duration_ms: 1,
+    ///                     generate_audio: None,
+    ///                     start_image: None,
+    ///                     end_image: None,
+    ///                     images: None,
+    ///                     videos: None,
+    ///                     audios: None,
+    ///                 },
+    ///                 webhook: None,
+    ///             },
+    ///             None,
+    ///         )
+    ///         .await;
+    /// }
+    /// ```
+    pub async fn submit_happy_wan_prime(
+        &self,
+        request: &SubmitBodyHappyWanPrime,
+        options: Option<RequestOptions>,
+    ) -> Result<SubmitResponse, ApiError> {
+        let options = {
+            let mut o = options.unwrap_or_default();
+            o.additional_headers
+                .entry("X-Hedra-Spec-Version".to_string())
+                .or_insert_with(|| "3.29.3".to_string());
+            Some(o)
+        };
+        self.http_client
+            .execute_request(
+                Method::POST,
+                "models/happy-wan-prime",
+                Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
+                None,
+                options,
+            )
+            .await
+    }
+
+    /// Hosted video inference from a starting image and audio, with outputs up to 10 minutes.
     ///
     /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
     ///
@@ -2652,7 +2921,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2666,7 +2935,7 @@ impl JobsClient {
             .await
     }
 
-    /// Hedra's latest longform avatar model, audio to video will full multi-language support. Perfect for talking and singing video with speaker selection up to 10 minutes long.
+    /// Deprecated. Use Hedra Avatar (hedra-avatar) for new integrations.
     ///
     /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
     ///
@@ -2732,7 +3001,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2808,7 +3077,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2879,7 +3148,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -2947,7 +3216,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -3009,141 +3278,13 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
             .execute_request(
                 Method::POST,
                 "models/ideogram-v4-5",
-                Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
-                None,
-                options,
-            )
-            .await
-    }
-
-    /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
-    ///
-    /// # Arguments
-    ///
-    /// * `options` - Additional request options such as headers, timeout, etc.
-    ///
-    /// # Returns
-    ///
-    /// JSON response from the API
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use hedra_cli_sdk::prelude::*;
-    ///
-    /// #[tokio::main]
-    /// async fn main() {
-    ///     let config = ClientConfig {
-    ///         token: Some("<token>".to_string()),
-    ///         ..Default::default()
-    ///     };
-    ///     let client = HedraCliClient::new(config).expect("Failed to build client");
-    ///     client
-    ///         .jobs
-    ///         .submit_kling16(
-    ///             &SubmitBodyKling16 {
-    ///                 input: InputKling16 {
-    ///                     prompt: "prompt".to_string(),
-    ///                     ..Default::default()
-    ///                 },
-    ///                 webhook: None,
-    ///             },
-    ///             None,
-    ///         )
-    ///         .await;
-    /// }
-    /// ```
-    pub async fn submit_kling16(
-        &self,
-        request: &SubmitBodyKling16,
-        options: Option<RequestOptions>,
-    ) -> Result<SubmitResponse, ApiError> {
-        let options = {
-            let mut o = options.unwrap_or_default();
-            o.additional_headers
-                .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
-            Some(o)
-        };
-        self.http_client
-            .execute_request(
-                Method::POST,
-                "models/kling-16",
-                Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
-                None,
-                options,
-            )
-            .await
-    }
-
-    /// Cinema-grade video with striking textures and rich depth.
-    ///
-    /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
-    ///
-    /// # Arguments
-    ///
-    /// * `options` - Additional request options such as headers, timeout, etc.
-    ///
-    /// # Returns
-    ///
-    /// JSON response from the API
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use hedra_cli_sdk::prelude::*;
-    ///
-    /// #[tokio::main]
-    /// async fn main() {
-    ///     let config = ClientConfig {
-    ///         token: Some("<token>".to_string()),
-    ///         ..Default::default()
-    ///     };
-    ///     let client = HedraCliClient::new(config).expect("Failed to build client");
-    ///     client
-    ///         .jobs
-    ///         .submit_kling21master(
-    ///             &SubmitBodyKling21Master {
-    ///                 input: InputKling21Master {
-    ///                     num_outputs: None,
-    ///                     prompt: "prompt".to_string(),
-    ///                     aspect_ratio: InputKling21MasterAspectRatio::Sixteen9,
-    ///                     resolution: None,
-    ///                     duration_ms: 1,
-    ///                     start_image: None,
-    ///                     negative_prompt: None,
-    ///                     cfg_scale: None,
-    ///                 },
-    ///                 webhook: None,
-    ///             },
-    ///             None,
-    ///         )
-    ///         .await;
-    /// }
-    /// ```
-    pub async fn submit_kling21master(
-        &self,
-        request: &SubmitBodyKling21Master,
-        options: Option<RequestOptions>,
-    ) -> Result<SubmitResponse, ApiError> {
-        let options = {
-            let mut o = options.unwrap_or_default();
-            o.additional_headers
-                .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
-            Some(o)
-        };
-        self.http_client
-            .execute_request(
-                Method::POST,
-                "models/kling-21-master",
                 Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
                 None,
                 options,
@@ -3205,7 +3346,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -3281,7 +3422,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -3350,7 +3491,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -3427,7 +3568,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -3495,7 +3636,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -3567,7 +3708,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -3637,7 +3778,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -3707,7 +3848,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -3780,7 +3921,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -3856,7 +3997,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -3925,7 +4066,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -3995,7 +4136,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4058,7 +4199,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4127,13 +4268,80 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
             .execute_request(
                 Method::POST,
                 "models/kling-v4-flash-edit",
+                Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
+                None,
+                options,
+            )
+            .await
+    }
+
+    /// Generate up to 45 seconds from text or keyframes. Choose 480p for drafts or 1080p for full resolution.
+    ///
+    /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - Additional request options such as headers, timeout, etc.
+    ///
+    /// # Returns
+    ///
+    /// JSON response from the API
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use hedra_cli_sdk::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let config = ClientConfig {
+    ///         token: Some("<token>".to_string()),
+    ///         ..Default::default()
+    ///     };
+    ///     let client = HedraCliClient::new(config).expect("Failed to build client");
+    ///     client
+    ///         .jobs
+    ///         .submit_kling_v45preview(
+    ///             &SubmitBodyKlingV45Preview {
+    ///                 input: InputKlingV45Preview {
+    ///                     num_outputs: None,
+    ///                     prompt: "prompt".to_string(),
+    ///                     aspect_ratio: None,
+    ///                     resolution: InputKlingV45PreviewResolution::FourHundredEightyP,
+    ///                     duration_ms: 1,
+    ///                     start_image: None,
+    ///                     end_image: None,
+    ///                 },
+    ///                 webhook: None,
+    ///             },
+    ///             None,
+    ///         )
+    ///         .await;
+    /// }
+    /// ```
+    pub async fn submit_kling_v45preview(
+        &self,
+        request: &SubmitBodyKlingV45Preview,
+        options: Option<RequestOptions>,
+    ) -> Result<SubmitResponse, ApiError> {
+        let options = {
+            let mut o = options.unwrap_or_default();
+            o.additional_headers
+                .entry("X-Hedra-Spec-Version".to_string())
+                .or_insert_with(|| "3.29.3".to_string());
+            Some(o)
+        };
+        self.http_client
+            .execute_request(
+                Method::POST,
+                "models/kling-v45-preview",
                 Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
                 None,
                 options,
@@ -4196,7 +4404,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4263,7 +4471,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4332,7 +4540,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4402,7 +4610,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4467,7 +4675,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4538,7 +4746,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4605,7 +4813,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4675,7 +4883,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4746,7 +4954,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4823,7 +5031,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4891,7 +5099,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -4954,7 +5162,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5017,7 +5225,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5080,7 +5288,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5143,7 +5351,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5206,7 +5414,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5272,13 +5480,82 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
             .execute_request(
                 Method::POST,
                 "models/muse-image",
+                Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
+                None,
+                options,
+            )
+            .await
+    }
+
+    /// Meta video with native sound at 720p for 4 to 30 seconds. Use a start frame or references named @Image1, @Audio1 and @Video1. For synchronized speech, end the prompt on a separate line with: Copy the audio from @Audio1 as is.
+    ///
+    /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - Additional request options such as headers, timeout, etc.
+    ///
+    /// # Returns
+    ///
+    /// JSON response from the API
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use hedra_cli_sdk::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let config = ClientConfig {
+    ///         token: Some("<token>".to_string()),
+    ///         ..Default::default()
+    ///     };
+    ///     let client = HedraCliClient::new(config).expect("Failed to build client");
+    ///     client
+    ///         .jobs
+    ///         .submit_muse_video2(
+    ///             &SubmitBodyMuseVideo2 {
+    ///                 input: InputMuseVideo2 {
+    ///                     num_outputs: None,
+    ///                     prompt: "prompt".to_string(),
+    ///                     aspect_ratio: InputMuseVideo2AspectRatio::Sixteen9,
+    ///                     resolution: None,
+    ///                     duration_ms: 1,
+    ///                     start_image: None,
+    ///                     images: None,
+    ///                     videos: None,
+    ///                     audios: None,
+    ///                 },
+    ///                 webhook: None,
+    ///             },
+    ///             None,
+    ///         )
+    ///         .await;
+    /// }
+    /// ```
+    pub async fn submit_muse_video2(
+        &self,
+        request: &SubmitBodyMuseVideo2,
+        options: Option<RequestOptions>,
+    ) -> Result<SubmitResponse, ApiError> {
+        let options = {
+            let mut o = options.unwrap_or_default();
+            o.additional_headers
+                .entry("X-Hedra-Spec-Version".to_string())
+                .or_insert_with(|| "3.29.3".to_string());
+            Some(o)
+        };
+        self.http_client
+            .execute_request(
+                Method::POST,
+                "models/muse-video-2",
                 Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
                 None,
                 options,
@@ -5339,7 +5616,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5409,7 +5686,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5478,13 +5755,82 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
             .execute_request(
                 Method::POST,
                 "models/nano-banana-2.1",
+                Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
+                None,
+                options,
+            )
+            .await
+    }
+
+    /// Google's latest Gemini image model for precise creative control, multi-reference edits, typography, and output up to 8K.
+    ///
+    /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - Additional request options such as headers, timeout, etc.
+    ///
+    /// # Returns
+    ///
+    /// JSON response from the API
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use hedra_cli_sdk::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let config = ClientConfig {
+    ///         token: Some("<token>".to_string()),
+    ///         ..Default::default()
+    ///     };
+    ///     let client = HedraCliClient::new(config).expect("Failed to build client");
+    ///     client
+    ///         .jobs
+    ///         .submit_nano_banana3(
+    ///             &SubmitBodyNanoBanana3 {
+    ///                 input: InputNanoBanana3 {
+    ///                     prompt: "prompt".to_string(),
+    ///                     num_outputs: None,
+    ///                     enhance_prompt: None,
+    ///                     aspect_ratio: InputNanoBanana3AspectRatio::Adaptive,
+    ///                     images: None,
+    ///                     google_search: None,
+    ///                     image_search: None,
+    ///                     resolution: InputNanoBanana3Resolution::OneK,
+    ///                     thinking_level: None,
+    ///                 },
+    ///                 webhook: None,
+    ///             },
+    ///             None,
+    ///         )
+    ///         .await;
+    /// }
+    /// ```
+    pub async fn submit_nano_banana3(
+        &self,
+        request: &SubmitBodyNanoBanana3,
+        options: Option<RequestOptions>,
+    ) -> Result<SubmitResponse, ApiError> {
+        let options = {
+            let mut o = options.unwrap_or_default();
+            o.additional_headers
+                .entry("X-Hedra-Spec-Version".to_string())
+                .or_insert_with(|| "3.29.3".to_string());
+            Some(o)
+        };
+        self.http_client
+            .execute_request(
+                Method::POST,
+                "models/nano-banana-3",
                 Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
                 None,
                 options,
@@ -5546,7 +5892,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5622,7 +5968,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5697,7 +6043,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5766,7 +6112,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5836,7 +6182,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5906,7 +6252,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -5971,7 +6317,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6041,7 +6387,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6113,7 +6459,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6159,7 +6505,6 @@ impl JobsClient {
     ///                     num_outputs: None,
     ///                     prompt: "prompt".to_string(),
     ///                     aspect_ratio: InputSeedance25AspectRatio::One1,
-    ///                     resolution: InputSeedance25Resolution::FourHundredEightyP,
     ///                     duration_ms: 1,
     ///                     generate_audio: None,
     ///                     start_image: None,
@@ -6167,6 +6512,7 @@ impl JobsClient {
     ///                     images: None,
     ///                     videos: None,
     ///                     audios: None,
+    ///                     resolution: InputSeedance25Resolution::FourHundredEightyP,
     ///                 },
     ///                 webhook: None,
     ///             },
@@ -6184,7 +6530,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6250,7 +6596,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6316,7 +6662,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6383,7 +6729,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6450,7 +6796,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6517,7 +6863,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6587,7 +6933,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6654,7 +7000,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6725,7 +7071,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6795,7 +7141,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6862,7 +7208,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -6931,7 +7277,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7000,7 +7346,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7070,7 +7416,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7146,13 +7492,87 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
             .execute_request(
                 Method::POST,
                 "models/veed-fabric-10",
+                Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
+                None,
+                options,
+            )
+            .await
+    }
+
+    /// Lip-synced talking video from an image and up to five minutes of speech.
+    ///
+    /// Submits an asynchronous job and returns `202` with a job id. Fetch the result at `GET /v3/jobs/{job_id}` — each item in its `outputs[]` follows the `OutputItem` schema — or track progress via `GET /v3/jobs/{job_id}/status` / the SSE stream at `GET /v3/jobs/{job_id}/stream`.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - Additional request options such as headers, timeout, etc.
+    ///
+    /// # Returns
+    ///
+    /// JSON response from the API
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use hedra_cli_sdk::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let config = ClientConfig {
+    ///         token: Some("<token>".to_string()),
+    ///         ..Default::default()
+    ///     };
+    ///     let client = HedraCliClient::new(config).expect("Failed to build client");
+    ///     client
+    ///         .jobs
+    ///         .submit_veed_fabric20(
+    ///             &SubmitBodyVeedFabric20 {
+    ///                 input: InputVeedFabric20 {
+    ///                     num_outputs: None,
+    ///                     start_image: InputVeedFabric20StartImage::URL {
+    ///                         data: InputVeedFabric20StartImageURL {
+    ///                             url: "url".to_string(),
+    ///                             ..Default::default()
+    ///                         },
+    ///                     },
+    ///                     audio: InputVeedFabric20Audio::URL {
+    ///                         data: InputVeedFabric20AudioURL {
+    ///                             url: "url".to_string(),
+    ///                             ..Default::default()
+    ///                         },
+    ///                     },
+    ///                     resolution: InputVeedFabric20Resolution::SevenHundredTwentyP,
+    ///                 },
+    ///                 webhook: None,
+    ///             },
+    ///             None,
+    ///         )
+    ///         .await;
+    /// }
+    /// ```
+    pub async fn submit_veed_fabric20(
+        &self,
+        request: &SubmitBodyVeedFabric20,
+        options: Option<RequestOptions>,
+    ) -> Result<SubmitResponse, ApiError> {
+        let options = {
+            let mut o = options.unwrap_or_default();
+            o.additional_headers
+                .entry("X-Hedra-Spec-Version".to_string())
+                .or_insert_with(|| "3.29.3".to_string());
+            Some(o)
+        };
+        self.http_client
+            .execute_request(
+                Method::POST,
+                "models/veed-fabric-20",
                 Some(serde_json::to_value(request).map_err(ApiError::Serialization)?),
                 None,
                 options,
@@ -7221,7 +7641,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7289,7 +7709,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7359,7 +7779,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7432,7 +7852,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7501,7 +7921,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7573,7 +7993,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7643,7 +8063,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7716,7 +8136,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7780,7 +8200,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7844,7 +8264,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7915,7 +8335,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -7984,7 +8404,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -8053,7 +8473,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -8125,7 +8545,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
@@ -8189,7 +8609,7 @@ impl JobsClient {
             let mut o = options.unwrap_or_default();
             o.additional_headers
                 .entry("X-Hedra-Spec-Version".to_string())
-                .or_insert_with(|| "3.26.9".to_string());
+                .or_insert_with(|| "3.29.3".to_string());
             Some(o)
         };
         self.http_client
