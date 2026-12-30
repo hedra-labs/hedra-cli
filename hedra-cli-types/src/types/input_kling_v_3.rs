@@ -42,7 +42,7 @@ pub struct InputKlingV3 {
     /// Start frame. At most 10.4 MB.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_image: Option<InputKlingV3StartImage>,
-    /// How closely the model follows the prompt. From 0 to 1.
+    /// Accepted for compatibility. This setting has no effect on Kling V3 Standard or Pro. From 0 to 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     #[serde(with = "crate::core::number_serializers::option")]

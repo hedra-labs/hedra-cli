@@ -2,9 +2,10 @@ pub use crate::prelude::*;
 #[allow(unused_imports)]
 use super::*;
 
-/// A session JWT for one instance's streams on the broker: `Logs` always,
-/// `PortForward` when the calling key holds `sandboxes:write`, `Exec` and
-/// `Invoke` when it holds `sandboxes:exec`.
+/// A session JWT for one instance's streams on the broker: with no
+/// `scopes` asked for, `Logs` always, `PortForward` when the calling key
+/// holds `sandboxes:write`, `Exec` and `Invoke` when it holds
+/// `sandboxes:exec`; with `scopes`, only the streams those open.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq, Hash)]
 pub struct SandboxSession {
     /// The session JWT.

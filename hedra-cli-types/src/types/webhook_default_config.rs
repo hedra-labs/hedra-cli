@@ -7,7 +7,7 @@ pub struct WebhookDefaultConfig {
     /// The stored default endpoint; null when none is configured.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// Whether the default endpoint is active.
+    /// Whether the default endpoint is active. Revoking or deleting the key in `updated_by_key_id` sets it to false. Enable it again with a PUT whose `url` you choose: the stored `url` may be the one that key set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// ISO-8601 instant the config last changed.

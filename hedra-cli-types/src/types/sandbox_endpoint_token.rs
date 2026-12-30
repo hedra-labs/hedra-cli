@@ -10,10 +10,10 @@ pub struct SandboxEndpointToken {
     /// The endpoint token.
     #[serde(default)]
     pub token: String,
-    /// The sandbox's `url`, the address to send `token` to.
+    /// The sandbox's `url`, which can be a private address that no client on the public internet reaches, as `Sandbox.url` says. Send `token` with requests to `internet_url` when it is set, and to `url` when it is null.
     #[serde(default)]
     pub url: String,
-    /// The link that opens a port with `auth` `token` in a browser: `url` with `token` as its `hedra_token` query parameter. The sandbox answers the first request with a cookie that holds `token` and a redirect to the same address without the parameter. The endpoint token and link reach this sandbox and later sandboxes of the same sandbox name in the same workspace by the same owner until the original `expires_at`, or until a signing-key rotation revokes `token`. Stopping, recreating or changing the image does not revoke the endpoint token; another sandbox name isolates the replacement without revoking the earlier endpoint token. The link is a credential, as `token` is: anyone who opens it reaches the sandboxes in that scope until then. A port with `auth` `none` needs no link: a browser opens `url` itself.
+    /// The link that opens a port with `auth` `token` in a browser: `url` with `token` as its `hedra_token` query parameter. The sandbox answers the first request with a cookie that holds `token` and a redirect to the same address without the parameter. The endpoint token and link reach this sandbox and later sandboxes of the same sandbox name in the same workspace by the same owner until the original `expires_at`, or until a signing-key rotation revokes `token`. Stopping, recreating or changing the image does not revoke the endpoint token; another sandbox name isolates the replacement without revoking the earlier endpoint token. The link is a credential, as `token` is: anyone who opens it reaches the sandboxes in that scope until then. A port with `auth` `none` needs neither link: a browser opens `internet_url` itself, or `url` when `internet_url` is null. `browser_url` opens only where `url` resolves, so when `internet_url` is set, a browser on the public internet opens `internet_browser_url`.
     #[serde(default)]
     pub browser_url: String,
     /// The sandbox's `internet_url`, which takes `token` as `url` does; null while the sandbox has none.

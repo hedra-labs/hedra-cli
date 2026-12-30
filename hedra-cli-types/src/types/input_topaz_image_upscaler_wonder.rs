@@ -10,7 +10,7 @@ pub struct InputTopazImageUpscalerWonder {
     /// Number of outputs generated per job. Only 1 is supported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub num_outputs: Option<i64>,
-    /// Short edge of the upscaled image. The long edge follows the source's aspect ratio.
+    /// Short edge of the upscaled image. The long edge follows the source's aspect ratio. Each edge of the output must be 1x to 6x the source's.
     pub target_resolution: InputTopazImageUpscalerWonderTargetResolution,
     /// How far the generative pass may depart from the source. Lower values stay closer to the original pixels; higher values invent more detail.
     #[serde(skip_serializing_if = "Option::is_none")]

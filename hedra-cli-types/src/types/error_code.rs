@@ -29,6 +29,7 @@ pub enum ErrorCode {
     DeadlineExceeded,
     ResourceExhausted,
     Unavailable,
+    SandboxStartUnknown,
     Internal,
     /// This variant is used for forward compatibility.
     /// If the server sends a value not recognized by the current SDK version,
@@ -53,6 +54,7 @@ impl Serialize for ErrorCode {
             Self::DeadlineExceeded => serializer.serialize_str("DEADLINE_EXCEEDED"),
             Self::ResourceExhausted => serializer.serialize_str("RESOURCE_EXHAUSTED"),
             Self::Unavailable => serializer.serialize_str("UNAVAILABLE"),
+            Self::SandboxStartUnknown => serializer.serialize_str("SANDBOX_START_UNKNOWN"),
             Self::Internal => serializer.serialize_str("INTERNAL"),
             Self::__Unknown(val) => serializer.serialize_str(val),
         }
@@ -78,6 +80,7 @@ impl<'de> Deserialize<'de> for ErrorCode {
             "DEADLINE_EXCEEDED" => Ok(Self::DeadlineExceeded),
             "RESOURCE_EXHAUSTED" => Ok(Self::ResourceExhausted),
             "UNAVAILABLE" => Ok(Self::Unavailable),
+            "SANDBOX_START_UNKNOWN" => Ok(Self::SandboxStartUnknown),
             "INTERNAL" => Ok(Self::Internal),
             _ => Ok(Self::__Unknown(value)),
         }
@@ -102,6 +105,7 @@ impl fmt::Display for ErrorCode {
             Self::DeadlineExceeded => write!(f, "DEADLINE_EXCEEDED"),
             Self::ResourceExhausted => write!(f, "RESOURCE_EXHAUSTED"),
             Self::Unavailable => write!(f, "UNAVAILABLE"),
+            Self::SandboxStartUnknown => write!(f, "SANDBOX_START_UNKNOWN"),
             Self::Internal => write!(f, "INTERNAL"),
             Self::__Unknown(val) => write!(f, "{}", val),
         }

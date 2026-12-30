@@ -14,7 +14,7 @@ pub struct SandboxGpu {
     /// Memory per GPU, in GB.
     #[serde(default)]
     pub gpu_memory_gb: i64,
-    /// One GPU-hour at your workspace's price, after its discount. Null for a model with no on-demand price, which is offered only as spot: its `spot` holds its price.
+    /// What your workspace pays for one GPU-hour when it creates a sandbox without `spot`, after its discount. Null when those creates have no price for the model; its `spot` then holds its only price.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     #[serde(with = "crate::core::number_serializers::option")]
@@ -25,13 +25,13 @@ pub struct SandboxGpu {
     /// The GPU counts per instance that the pools serving this model offer, ascending, as `gpu` takes it after the colon; null when unknown. The list is neither complete nor a promise: a count not listed can still place, up to a pool's cap, and a listed count can wait for a machine with that many GPUs free or fail to place. Your workspace's GPU quota (`GET /sandboxes/quota`) can still refuse a count.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu_counts: Option<Vec<i64>>,
-    /// Whether a sandbox of this model created with `ports` gets an `internet_url`, an address reachable from the public internet. `false` means its only address is `url`.
+    /// Whether a sandbox of this model created with `ports` gets an `internet_url`, an address reachable from the public internet. `false` means its only address is `url`, which can be a private address that no client on the public internet reaches.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub internet: Option<bool>,
     /// Whether a sandbox of this model may name `secrets` or reference a saved Secret from `env` (`{"ref": NAME}`); null when that is unknown. `false` means a create that does either can be refused. A reference to a saved Config and a literal `env` value work either way.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secrets_supported: Option<bool>,
-    /// This model as spot capacity, which a create with `spot` runs on: its spot price and whether one fits now. Null when the model is not offered as spot. The other fields describe on-demand capacity alone, so a model no on-demand pool serves answers `available` `false` and `gpu_counts` `[]` beside a `spot`, and one with no on-demand price answers `usd_per_gpu_hour` null too. Spot is not yet available to every workspace; where it is not, every model answers null.
+    /// The price and capacity for this model when your workspace creates a sandbox with `spot`. Null when the model is not offered as spot or your workspace does not have access to spot. The other fields describe the capacity your workspace's creates without `spot` run on. If no pool serves those creates for this model, `available` is `false` and `gpu_counts` is `[]`. If those creates have no price for this model, `usd_per_gpu_hour` is null.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spot: Option<SandboxGpuSpot>,
 }

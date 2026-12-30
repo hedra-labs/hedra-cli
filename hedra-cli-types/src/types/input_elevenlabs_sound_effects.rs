@@ -5,7 +5,7 @@ use super::*;
 /// Model-specific inputs for `elevenlabs-sound-effects`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct InputElevenlabsSoundEffects {
-    /// Generation prompt.
+    /// Generation prompt. At most 450 characters.
     #[serde(default)]
     pub text: String,
     /// Length of the generated sound, in milliseconds. Billed as whole seconds, rounded up. From 500 to 30000.

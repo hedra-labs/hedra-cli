@@ -10,7 +10,7 @@ pub struct ResultResponse {
     /// The resolved model id this job ran on.
     #[serde(default)]
     pub model: String,
-    /// The quality level this job ran at; present only for models that offer quality levels.
+    /// The level this job ran at, present only for models that offer levels. To replay flux-3.1-image, pass this value as input.mode. For other models use input.quality.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quality: Option<String>,
     pub status: JobStatus,
