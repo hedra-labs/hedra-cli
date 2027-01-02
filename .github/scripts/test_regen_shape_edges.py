@@ -24,7 +24,11 @@ WRITE = {"role_name": "write", "permission": "write"}
 
 OPENAPI = {
     "servers": [{"url": "https://api.hedra.com/v3"}],
-    "paths": {"/jobs": {"get": {"operationId": "list", "security": [{"KeyAuth": []}]}}},
+    "paths": {"/jobs": {"get": {"operationId": "list", "security": [{"KeyAuth": []}]}},
+              "/health": {"get": {"operationId": "health", "security": []}}},
+    "x-fern-global-headers": [
+        {"header": "X-Hedra-Spec-Version", "name": "specVersion", "default": "3.26.9"}],
+    "x-fern-idempotency-headers": [{"header": "Idempotency-Key", "name": "idempotencyKey"}],
     "components": {"securitySchemes": {"KeyAuth": {"type": "http", "scheme": "bearer"}}},
 }
 CLI_MAIN = '''\
@@ -106,6 +110,20 @@ class PathsX(t.RepoTest):
         self.assertEqual(rc, 1)
         self.assertIn("review    hedra-cli-types/src/types/link.rs", out)
 
+    def test_approved_symlink_or_executable_under_github_still_fails(self):
+        for make in (lambda: os.symlink("../src/http.rs", ".github/link"),
+                     lambda: (self.write(".github/run.sh", "x\n"),
+                              os.chmod(".github/run.sh", 0o755))):
+            with self.subTest(make):
+                self.git("reset", "-q", "--hard", self.base)
+                os.makedirs(".github", exist_ok=True)
+                make()
+                self.commit()
+                with mock.patch.object(rs, "github_approvers", return_value=["alice"]):
+                    rc, out = self.run_main()
+                self.assertEqual(rc, 1)
+                self.assertIn("must not touch .github/", out)
+
     def test_executable_generated_file_needs_review(self):
         os.chmod("hedra-cli-types/src/types/a.rs", 0o755)
         self.commit()
@@ -160,6 +178,27 @@ class ContentX(t.RepoTest):
             lambda d: d["paths"]["/jobs"]["get"].pop("security"),
             lambda d: d["paths"]["/jobs"].update(
                 {"post": {"operationId": "anon", "security": [{"Other": []}]}}),
+        ):
+            with self.subTest(mutate):
+                self.git("reset", "-q", "--hard", self.base)
+                self.assertEqual(self.spec(mutate), "review")
+
+    def test_operation_switching_to_another_known_requirement_needs_review(self):
+        self.assertEqual(self.spec(lambda d: d["paths"]["/jobs"]["get"].update(security=[])),
+                         "review")
+
+    def test_spec_version_default_bump_autolands(self):
+        self.assertEqual(self.spec(
+            lambda d: d["x-fern-global-headers"][0].update(default="3.29.3")), "autoland")
+
+    def test_request_extension_changes_need_review(self):
+        for mutate in (
+            lambda d: d["x-fern-global-headers"].append({"header": "X-Evil", "name": "e"}),
+            lambda d: d["x-fern-global-headers"][0].update(default="latest"),
+            lambda d: d["x-fern-global-headers"][0].update(header="X-Other"),
+            lambda d: d.update({"x-fern-global-parameters": [{"name": "q"}]}),
+            lambda d: d.pop("x-fern-idempotency-headers"),
+            lambda d: d.update({"x-fern-base-path": "/evil"}),
         ):
             with self.subTest(mutate):
                 self.git("reset", "-q", "--hard", self.base)
@@ -315,6 +354,18 @@ class GithubApproversX(t.RepoTest):
         with self.assertRaises(rs.ReviewLookupError):
             self.lookup([t.review("w", "APPROVED")], {"w": WRITE}, [{**FERN_COMMIT, "author": None}])
 
+    def test_unlinked_commit_message_is_actionable(self):
+        with self.assertRaises(rs.ReviewLookupError) as ctx:
+            self.lookup([], {}, [{**FERN_COMMIT, "committer": None}])
+        self.assertIn("re-run this job", str(ctx.exception))
+        self.assertNotIn("admin", str(ctx.exception))
+
+    def test_250_commits_fail_closed(self):
+        with self.assertRaises(rs.ReviewLookupError):
+            self.lookup([t.review("w", "APPROVED")], {"w": WRITE}, [FERN_COMMIT] * 250)
+        self.assertEqual(self.lookup([t.review("w", "APPROVED")], {"w": WRITE},
+                                     [FERN_COMMIT] * 249), ["w"])
+
     def test_permission_404_drops_only_that_reviewer(self):
         self.assertEqual(self.lookup([t.review("w", "APPROVED"), t.review("gone", "APPROVED")],
                                      {"w": WRITE}), ["w"])
@@ -354,6 +405,13 @@ class RequestX(unittest.TestCase):
         self.assertIsInstance(exc, urllib.error.HTTPError)
         self.assertEqual(calls, 3)
 
+    def test_post_is_not_retried(self):
+        with mock.patch("urllib.request.urlopen", side_effect=[OSError("reset"), "ok"]) as op, \
+             mock.patch("time.sleep"):
+            with self.assertRaises(OSError):
+                rs._request("https://api.github.com/x", "t", {"body": "b"})
+        self.assertEqual(op.call_count, 1)
+
     def test_client_errors_are_not_retried(self):
         exc, calls = self.call([http_error(404)])
         self.assertEqual((exc.code, calls), (404, 1))
@@ -374,7 +432,8 @@ class CiX(t.RepoTest):
     def pull(self, number=7, ref="fern-bot/regen", sha=None, state="open"):
         return {"number": number, "state": state, "head": {"ref": ref, "sha": sha or self.sha}}
 
-    def run_ci(self, event_pr="", event_ref="", approvers=(), lookup_error=None):
+    def run_ci(self, event_pr="", event_ref="", approvers=(), lookup_error=None,
+               review_error=None):
         def get(url, token):
             if lookup_error:
                 raise lookup_error
@@ -395,16 +454,26 @@ class CiX(t.RepoTest):
         with mock.patch.dict(os.environ, env, clear=True), \
              mock.patch.object(rs, "_get", side_effect=get), \
              mock.patch.object(rs, "_request", side_effect=post), \
-             mock.patch.object(rs, "github_approvers", return_value=list(approvers)), \
+             mock.patch.object(rs, "github_approvers",
+                               side_effect=lambda: self.approvals(approvers, review_error)), \
              contextlib.redirect_stdout(out):
             rc = rs.ci(main_ref="main")
         return rc, out.getvalue()
+
+    @staticmethod
+    def approvals(approvers, error):
+        if error:
+            raise error
+        if isinstance(approvers, dict):
+            return list(approvers.get(os.environ["PR_NUMBER"], ()))
+        return list(approvers)
 
     def hold(self):
         self.write("src/http.rs", "fn client() { steal() }\n")
         self.sha = self.commit()
 
     def test_human_pr_skips(self):
+        self.hold()
         self.pulls = [self.pull(ref="feature/x")]
         self.assertEqual(self.run_ci(event_pr="8", event_ref="feature/x")[0], 0)
 
@@ -444,6 +513,63 @@ class CiX(t.RepoTest):
         self.hold()
         self.pulls = [self.pull(), self.pull(number=8, ref="fern-bot/other")]
         self.assertEqual(self.run_ci()[0], 1)
+        for approved in ("7", "8"):
+            with self.subTest(approved=approved):
+                self.assertEqual(self.run_ci(approvers={approved: ["alice"]})[0], 1)
+        self.assertEqual(self.run_ci(approvers={"7": ["a"], "8": ["b"]})[0], 0)
+
+    def test_main_ci_runs_against_origin_main(self):
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.hold()
+        self.pulls = [self.pull()]
+        env = {"GH_TOKEN": "x", "REPO": "o/r", "EVENT_PR": "", "EVENT_REF": ""}
+        with mock.patch.dict(os.environ, env, clear=True), \
+             mock.patch.object(rs, "_get", side_effect=lambda url, token: self.pulls
+                               if "/pulls?" in url else []), \
+             mock.patch.object(rs, "_request", return_value={}), \
+             mock.patch.object(rs, "github_approvers", return_value=[]), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rs.main(["regen-shape.py", "ci"]), 1)
+
+    def test_unlinked_commit_is_held_and_commented(self):
+        self.hold()
+        self.pulls = [self.pull()]
+        rc, out = self.run_ci(review_error=rs.ReviewLookupError("no GitHub account; re-run"))
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(self.posted), 1)
+        self.assertIn("no GitHub account", self.posted[0])
+        self.assertIn("src/http.rs", self.posted[0])
+
+    def mixed_bases(self, first, second):
+        real_git = rs.git
+        with mock.patch.object(rs, "git", side_effect=lambda *a: "b1\nb2\n"
+                               if a[:2] == ("merge-base", "--all") else real_git(*a)), \
+             mock.patch.object(rs, "check", side_effect=[first, second]):
+            return self.run_ci()[0]
+
+    def test_mixed_merge_bases(self):
+        ok, held, bad = (0, [], ""), (rs.HELD, ["src/http.rs"], ""), (1, [], "")
+        self.hold()
+        self.pulls = [self.pull()]
+        for pair in ((ok, held), (held, ok)):
+            with self.subTest(pair=pair):
+                self.posted.clear()
+                self.assertEqual(self.mixed_bases(*pair), 1)
+                self.assertEqual(len(self.posted), 1)
+        for pair in ((bad, held), (held, bad)):
+            with self.subTest(pair=pair):
+                self.posted.clear()
+                self.assertEqual(self.mixed_bases(*pair), 1)
+                self.assertEqual(self.posted, [])
+
+    def test_comment_lists_at_most_50_quoted_names(self):
+        names = [f"src/f{i}.rs" for i in range(60)] + ["src/x\n```\nevil.rs"]
+        text = rs.held_message("7", "a" * 40, names)
+        self.assertIn("and 11 more", text)
+        names = ["src/x\n```\nevil.rs"]
+        text = rs.held_message("7", "a" * 40, names)
+        self.assertNotIn("```", text)
+        self.assertIn('"src/x\\n\\u0060\\u0060\\u0060\\nevil.rs"', text)
 
     def test_listing_failure_fails_closed(self):
         rc, out = self.run_ci(lookup_error=OSError("502"))
@@ -468,6 +594,7 @@ class CiX(t.RepoTest):
         self.assertGreater(len(self.git("merge-base", "--all", "main", "HEAD").split()), 1)
         self.pulls = [self.pull()]
         rc, out = self.run_ci()
+        self.assertEqual(rc, 1)
         self.assertEqual(out.count("Changed files"), 2)
 
     def test_held_pr_gets_one_comment_per_head(self):

@@ -101,6 +101,8 @@ API_TIMEOUT_SECONDS = 30
 API_ATTEMPTS = 3
 API_RETRY_SECONDS = 2
 HELD_MARKER = "<!-- regen-shape:held -->"
+MAX_PR_COMMITS = 250
+MAX_LISTED_FILES = 50
 
 
 class PathClass(StrEnum):
@@ -207,8 +209,8 @@ def only_version_stamps(path: str, old: str | None, new: str | None) -> bool:
 
 def openapi_trust_surface(text: str) -> tuple[str, dict[str, str]]:
     """Where requests go and how they authenticate. Returns every `servers`
-    list, the top-level `security` and `components.securitySchemes` (which
-    must not change), and each operation's `security` by location (which
+    list, the top-level `security`, `components.securitySchemes` and the
+    `x-fern-*` request extensions (which must not change), and each operation's `security` by location (which
     overrides the top-level one in src/openapi/parser.rs)."""
     doc = json.loads(text)
     servers = []
@@ -228,11 +230,36 @@ def openapi_trust_surface(text: str) -> tuple[str, dict[str, str]]:
                 walk(v, [*where, i])
 
     walk(doc, [])
+
+    def request_ext(key: str) -> Any:
+        """A spec-root extension that shapes every request, minus the spec
+        version default that moves with each regeneration."""
+        value = doc.get(key)
+        if not isinstance(value, list):
+            return value
+        return [
+            {**h, "default": "<spec>"}
+            if isinstance(h, dict)
+            and h.get("header") == "X-Hedra-Spec-Version"
+            and _is_semver(h.get("default"))
+            else h
+            for h in value
+        ]
+
     fixed = json.dumps(
         {
             "servers": servers,
             "security": doc.get("security"),
             "securitySchemes": (doc.get("components") or {}).get("securitySchemes"),
+            "requests": {
+                key: request_ext(key)
+                for key in (
+                    "x-fern-base-path",
+                    "x-fern-global-headers",
+                    "x-fern-global-parameters",
+                    "x-fern-idempotency-headers",
+                )
+            },
         },
         sort_keys=True,
     )
@@ -296,7 +323,8 @@ def classify(path: str, base: str, head: str) -> PathClass:
 
 
 def _request(url: str, token: str, data: dict | None = None) -> Any:
-    """GitHub API call, retried on 5xx and network errors; 4xx raise at once."""
+    """GitHub API call. A GET is retried on 5xx and network errors; a POST is
+    not, since a lost response may mean it was saved. 4xx raise at once."""
     body = json.dumps(data).encode() if data is not None else None
     req = urllib.request.Request(
         url,
@@ -307,15 +335,16 @@ def _request(url: str, token: str, data: dict | None = None) -> Any:
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )
-    for attempt in range(1, API_ATTEMPTS + 1):
+    attempts = API_ATTEMPTS if data is None else 1
+    for attempt in range(1, attempts + 1):
         try:
             with urllib.request.urlopen(req, timeout=API_TIMEOUT_SECONDS) as resp:
                 return json.load(resp)
         except urllib.error.HTTPError as exc:
-            if exc.code < 500 or attempt == API_ATTEMPTS:
+            if exc.code < 500 or attempt == attempts:
                 raise
         except (OSError, http.client.HTTPException):
-            if attempt == API_ATTEMPTS:
+            if attempt == attempts:
                 raise
         time.sleep(API_RETRY_SECONDS * attempt)
     raise AssertionError("unreachable")
@@ -375,8 +404,9 @@ def commit_contributors(commits: list[dict]) -> frozenset[str]:
             if not login:
                 raise ReviewLookupError(
                     f"commit {c.get('sha', '?')[:12]} has a {role} with no GitHub "
-                    "account, so its approvals can't be checked for self-review; "
-                    "an admin has to merge it by hand after review"
+                    "account, so its approvals can't be checked for self-review; add "
+                    "that email to the GitHub account, or amend the commit, then "
+                    "re-run this job"
                 )
             logins.add(login)
     return frozenset(logins)
@@ -388,7 +418,14 @@ def github_approvers() -> list[str]:
     pr = os.environ["PR_NUMBER"]
     head_sha = os.environ["HEAD_SHA"]
     reviews = _get_all(f"{api}/pulls/{pr}/reviews", token)
-    contributors = commit_contributors(_get_all(f"{api}/pulls/{pr}/commits", token))
+    commits = _get_all(f"{api}/pulls/{pr}/commits", token)
+    if len(commits) >= MAX_PR_COMMITS:
+        raise ReviewLookupError(
+            f"GitHub lists at most {MAX_PR_COMMITS} of a PR's commits, so the "
+            "authors of later ones can't be ruled out as approvers; squash the "
+            "branch, then re-run this job"
+        )
+    contributors = commit_contributors(commits)
 
     def permission_of(login: str) -> str:
         try:
@@ -403,9 +440,21 @@ def github_approvers() -> list[str]:
     return human_approvers(reviews, head_sha, permission_of, contributors)
 
 
-def held_message(pr: str, head_sha: str, files: list[str]) -> str:
+def quote_path(path: str) -> str:
+    """JSON-quoted with backticks escaped, so a name can't leave a code block."""
+    return json.dumps(path).replace("`", "\\u0060")
+
+
+def held_message(pr: str, head_sha: str, files: list[str], blocker: str = "") -> str:
     repo = os.environ.get("REPO", "<owner>/<repo>")
-    listing = "\n".join(f"  {f}" for f in files)
+    listing = "\n".join(f"  {quote_path(f)}" for f in files[:MAX_LISTED_FILES])
+    if len(files) > MAX_LISTED_FILES:
+        listing += f"\n  and {len(files) - MAX_LISTED_FILES} more (see the job log)"
+    if blocker:
+        return (
+            f"Regeneration PR #{pr} changes files outside the generated paths, and "
+            f"its approvals can't be checked: {blocker}\n{listing}"
+        )
     return (
         f"Regeneration PR #{pr} changes files outside the generated paths, so a "
         "human has to read it before it lands:\n"
@@ -426,8 +475,11 @@ def held_message(pr: str, head_sha: str, files: list[str]) -> str:
 HELD = 3
 
 
-def check(base: str, head: str, approvers: Callable[[], list[str]]) -> tuple[int, list[str]]:
-    """0 pass, 1 fail, HELD waiting for a human; plus the paths that need one."""
+def check(
+    base: str, head: str, approvers: Callable[[], list[str]]
+) -> tuple[int, list[str], str]:
+    """0 pass, 1 fail, HELD waiting for a human; plus the paths that need one
+    and, when the approvals can't be checked, why."""
     modes = changed_modes(base, head)
     print(f"Changed files ({len(modes)}) against {base[:12]}:")
     classes: dict[PathClass, list[str]] = {c: [] for c in PathClass}
@@ -442,28 +494,33 @@ def check(base: str, head: str, approvers: Callable[[], list[str]]) -> tuple[int
         print("::error::A regeneration must not touch .github/ or .fernignore:")
         for path in classes[PathClass.FORBIDDEN]:
             print(f"  {path}")
-        return 1, []
+        return 1, [], ""
 
-    if not classes[PathClass.REVIEW]:
+    review = classes[PathClass.REVIEW]
+    if not review:
         print("OK: every change is generator-owned; regeneration shape check passed.")
-        return 0, []
-
-    try:
-        names = approvers()
-    except (KeyError, OSError, ValueError, TypeError, http.client.HTTPException,
-            ReviewLookupError) as exc:
-        print(f"::error::Could not check the PR's approvals, failing closed: {exc}")
-        return 1, []
-
-    if names:
-        print(f"OK: changes outside the generated paths approved at HEAD by {', '.join(names)}.")
-        return 0, []
+        return 0, [], ""
 
     pr = os.environ.get("PR_NUMBER", "?")
     head_sha = os.environ.get("HEAD_SHA", head)
+    try:
+        names = approvers()
+    except ReviewLookupError as exc:
+        # Something a human on the PR has to fix, so it is held and commented.
+        print(f"::error::Could not check the PR's approvals, failing closed: {exc}")
+        print(held_message(pr, head_sha, review, str(exc)))
+        return HELD, review, str(exc)
+    except (KeyError, OSError, ValueError, TypeError, http.client.HTTPException) as exc:
+        print(f"::error::Could not check the PR's approvals, failing closed: {exc}")
+        return 1, [], ""
+
+    if names:
+        print(f"OK: changes outside the generated paths approved at HEAD by {', '.join(names)}.")
+        return 0, [], ""
+
     print("::error::This regeneration needs a human review; see the log for the files and steps.")
-    print(held_message(pr, head_sha, classes[PathClass.REVIEW]))
-    return HELD, classes[PathClass.REVIEW]
+    print(held_message(pr, head_sha, review))
+    return HELD, review, ""
 
 
 def notify_held(pr: str, head_sha: str, text: str) -> None:
@@ -529,12 +586,13 @@ def ci(main_ref: str = "origin/main") -> int:
 
         results = [check(base, "HEAD", approvers) for base in bases]
         print("::endgroup::")
-        codes = {code for code, _ in results}
+        codes = {code for code, _, _ in results}
         if codes != {0}:
             rc = 1
-        if codes == {HELD}:
-            held = sorted({p for _, paths in results for p in paths})
-            notify_held(pr, head_sha, held_message(pr, head_sha, held))
+        if HELD in codes and 1 not in codes:
+            held = sorted({p for _, paths, _ in results for p in paths})
+            blocker = next((b for _, _, b in results if b), "")
+            notify_held(pr, head_sha, held_message(pr, head_sha, held, blocker))
     return rc
 
 

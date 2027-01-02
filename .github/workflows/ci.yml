@@ -222,11 +222,12 @@ jobs:
           # Judge with main's copy: the PR's copy is part of what is judged.
           policy=.github/scripts/regen-shape.py
           script="$RUNNER_TEMP/regen-shape.py"
-          if git show "origin/main:$policy" > "$script" 2>/dev/null && grep -q '^def ci(' "$script"; then
-            :
-          else
-            # Only until the PR that adds `ci` lands; after that main always has it.
-            echo "::warning::main has no regen-shape.py ci entry point yet; using this branch's copy."
+          if [[ "$EVENT_REF" != fern-bot/* ]] && ! git cat-file -e "origin/main:$policy" 2>/dev/null; then
+            # Only until this script's first version lands on main. Never for a
+            # regeneration, which would be judged by its own copy.
+            echo "::warning::main has no regen-shape.py yet; using this branch's copy."
             cp "$policy" "$script"
+          else
+            git show "origin/main:$policy" > "$script"
           fi
           python3 -I "$script" ci
