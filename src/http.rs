@@ -1917,3 +1917,5 @@ Wf86aX6PepsntZv2GYlA5UpabfT2EZICICpJ5h/iI+i341gBmLiAFQOyTDT+/wQc\n\
         assert!(body.contains("final"), "expected to land on /final, got: {body}");
     }
 }
+
+// regen-shape probe: hand-maintained runtime change
