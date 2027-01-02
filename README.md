@@ -569,7 +569,9 @@ the API key, so a checkout you did not write cannot swap the key `auth login` st
 of its author's; to use another key, export `HEDRA_API_KEY` in your shell. A `.env` written for
 the Hedra SDKs, which read `HEDRA_API_KEY` from it, therefore has the CLI name that key on
 stderr and keep using the stored one; exporting the key in your shell makes the CLI use it
-instead of the stored one, in every directory.
+instead of the stored one, in every directory. A `.env` can still set `HEDRA_ENV`, so one that pairs
+`HEDRA_ENV=staging` with a staging key sends the stored key to staging; with `HEDRA_ENV` in a
+`.env`, export the key for that environment in your shell.
 
 Known limitations of `.env` loading:
 
