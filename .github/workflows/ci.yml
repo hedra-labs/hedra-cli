@@ -177,8 +177,18 @@ jobs:
         run: cargo test --locked -p hedra_cli_sandbox
 
   # Contract for what a fern-api[bot] regeneration may change. Required status
-  # check; autoland-regen.yml will not merge a PR without it. Always runs and
-  # no-ops off fern-bot/ branches so it stays satisfiable on human PRs.
+  # check; autoland-regen.yml will not merge a PR without it. Always runs, and
+  # passes without checking anything only when no open fern-bot/ PR is headed
+  # at the commit, so it stays satisfiable on human PRs.
+  #
+  # An allowlist, not a denylist: autoland approves every regeneration with a
+  # bot token, so this job is the only review a fern-bot/ PR gets. Only the
+  # generated API surface and version stamps land unattended. Anything else —
+  # a dependency, a build.rs, the vendored runtime under src/ (http.rs, auth/),
+  # a hand-written CLI file — fails until someone with write access approves
+  # the PR's head commit and re-runs this job. .github/ and .fernignore always
+  # fail. The path classes live in .github/scripts/regen-shape.py, and the
+  # copy on main is the one that runs.
   #
   # hedra-cli has no version rule: both places the version surfaces
   # (src/http.rs, src/app.rs) read env!("CARGO_PKG_VERSION"), so manifest-vs-
@@ -186,43 +196,38 @@ jobs:
   # agreement is already enforced by `cargo check --locked` in the rust job.
   regen-shape:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Posts one comment on a regeneration held for review. Nothing from the
+      # PR runs here: the policy comes from main and the checkout is only read.
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
+      # PR selection, merge bases and the verdict all live in the script (and
+      # its tests); see `regen-shape.py ci`.
       - name: Validate regeneration diff shape
         env:
-          EVENT: ${{ github.event_name }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          EVENT_PR: ${{ github.event.pull_request.number }}
+          EVENT_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-
-          if [[ "$EVENT" != "pull_request" ]]; then
-            echo "Not a pull_request event — nothing to check."
-            exit 0
-          fi
-          if [[ "$HEAD_REF" != fern-bot/* ]]; then
-            echo "Branch '$HEAD_REF' is not under fern-bot/ — shape check skipped."
-            exit 0
-          fi
-
           git fetch --no-tags origin main
-          base="$(git merge-base origin/main HEAD)"
-          mapfile -t changed < <(git diff --name-only "$base" HEAD)
-          echo "Changed files (${#changed[@]}):"
-          printf '  %s\n' "${changed[@]}"
-
-          fail=0
-          for f in "${changed[@]}"; do
-            case "$f" in
-              .github/*)
-                echo "FAIL: regeneration must not touch .github/ ($f)"; fail=1 ;;
-              .fernignore)
-                echo "FAIL: regeneration must not edit .fernignore"; fail=1 ;;
-            esac
-          done
-          [[ "$fail" -eq 0 ]]
-
-          echo "OK: regeneration shape check passed."
+          # Judge with main's copy: the PR's copy is part of what is judged.
+          policy=.github/scripts/regen-shape.py
+          script="$RUNNER_TEMP/regen-shape.py"
+          if [[ "$EVENT_REF" != fern-bot/* ]] && ! git cat-file -e "origin/main:$policy" 2>/dev/null; then
+            # Only until this script's first version lands on main. Never for a
+            # regeneration, which would be judged by its own copy.
+            echo "::warning::main has no regen-shape.py yet; using this branch's copy."
+            cp "$policy" "$script"
+          else
+            git show "origin/main:$policy" > "$script"
+          fi
+          python3 -I "$script" ci

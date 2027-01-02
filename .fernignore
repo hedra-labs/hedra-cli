@@ -31,9 +31,10 @@ README.md
 # (`fern_cli_sdk`, src/lib.rs), so file and manifest AGREE — the bump would
 # remove a correct file, not resolve a contradiction. Measured with an A/B on
 # fern-config's `scripts/probe_sdks.py cli`: LICENSE is deleted at 0.38.8 and
-# not at 0.37.0. Nothing else catches it — `regen-shape` gates only .github/,
-# .fernignore edits and version agreement, never deletions, and no Replay patch
-# owns the path. hedra-python and hedra-node both list it already.
+# not at 0.37.0. `regen-shape` holds such a deletion for human review (LICENSE
+# is not on its generated-path allowlist), but no Replay patch owns the path,
+# so this entry is what keeps the file.
+# hedra-python and hedra-node both list it already.
 #
 # Upstream compensates by emitting an Attribution section in the generated
 # README; that cannot reach us because README.md is ignored above, so the

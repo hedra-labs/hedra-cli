@@ -45,7 +45,7 @@ jobs:
     steps:
       - name: Mint App installation token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.SDK_BOT_APP_CLIENT_ID }}
           private-key: ${{ secrets.SDK_BOT_APP_PRIVATE_KEY }}
@@ -53,7 +53,7 @@ jobs:
       # Minted before checkout so the token installs into the git credential
       # helper: pushes made with the default GITHUB_TOKEN fire no downstream
       # workflows, which would leave a rebased head with zero check runs.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
@@ -162,7 +162,11 @@ jobs:
 
           # Defence in depth. regen-shape is the primary gate and is a required
           # check; this repeats the two file guards so a bug there cannot
-          # auto-approve a workflow-modifying PR.
+          # auto-approve a workflow-modifying PR. It also protects regen-shape
+          # itself: the PR's own ci.yml runs that check, so the repo-specific
+          # allowlist it enforces holds only while no regeneration can edit
+          # .github/. The allowlist stays in each repo's regen-shape, because
+          # this file is shared byte-for-byte.
           files="$(gh api "repos/${REPO}/pulls/${pr}/files" --paginate --jq '.[].filename')"
           if grep -qE '^\.github/' <<<"$files"; then
             echo "::error::PR #${pr} touches .github/ — refusing to autoland."
