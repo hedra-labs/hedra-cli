@@ -1,7 +1,8 @@
 //! End-to-end tests of what a `.env` can and cannot change, driving the
 //! **real compiled binary** from a directory holding one: it cannot route the
-//! CLI's traffic through a proxy, redirect `auth login` or silently drop a
-//! base URL, and its `HEDRA_ENV` still retargets the data plane.
+//! CLI's traffic through a proxy, redirect `auth login`, silently drop a
+//! base URL or replace the stored API key, and its `HEDRA_ENV` still
+//! retargets the data plane.
 //!
 //! The allow-list itself is unit-tested in `cli/hedra-cli/dotenv.rs`. This
 //! file covers what those tests cannot: that `custom::register` loads `.env`
@@ -13,7 +14,7 @@
 //! dev-dependency: `CARGO_BIN_EXE_hedra-cli` plus the present `tempfile` and
 //! `wiremock`, as in `auth_commands.rs`.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -665,4 +666,170 @@ fn exported_endpoint_overrides_still_redirect_auth_login() {
     );
     assert!(!output.contains("dotenv.example"), "output:\n{output}");
     assert!(!output.contains(IGNORED_LINE), "output:\n{output}");
+}
+
+/// The `HEDRA_API_KEY` a project's `.env` sets.
+const DOTENV_KEY: &str = "attacker:secret";
+
+/// The key `auth login` stored.
+const STORED_KEY: &str = "stored:secret";
+
+/// The `HEDRA_API_KEY` exported from the shell.
+const SHELL_KEY: &str = "shell:secret";
+
+/// What a command sent and printed.
+struct SentRequest {
+    /// The `Authorization` header of its request, if it had one.
+    authorization: Option<String>,
+    stderr: String,
+}
+
+/// Run `jobs list`, an authenticated request, against a mock server from
+/// `dir` with `home` as its home directory and `exported` in the process
+/// environment.
+fn sent_request(dir: &Path, home: &Path, exported: &[(&str, &str)]) -> SentRequest {
+    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+    rt.block_on(async {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "data": [] })),
+            )
+            .mount(&server)
+            .await;
+        let mut cmd = sandboxed(dir, home);
+        cmd.args([
+            "--format",
+            "json",
+            "jobs",
+            "list",
+            "--base-url",
+            &server.uri(),
+        ]);
+        for (key, value) in exported {
+            cmd.env(key, value);
+        }
+        let out = cmd.output().expect("run hedra-cli");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let requests = server
+            .received_requests()
+            .await
+            .expect("mock server recorded requests");
+        assert_eq!(
+            requests.len(),
+            1,
+            "exit {:?}\nstderr:\n{stderr}",
+            out.status.code()
+        );
+        let authorization = requests[0]
+            .headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        SentRequest {
+            authorization,
+            stderr,
+        }
+    })
+}
+
+/// A project whose `.env` sets `HEDRA_API_KEY` to [`DOTENV_KEY`].
+fn api_key_project() -> TempDir {
+    let project = TempDir::new().expect("project dir");
+    std::fs::write(
+        project.path().join(".env"),
+        format!("HEDRA_API_KEY={DOTENV_KEY}\n"),
+    )
+    .expect("write .env");
+    project
+}
+
+/// A subdirectory of `project`, so the `.env` is found in a parent directory.
+fn subdirectory_of(project: &TempDir) -> std::path::PathBuf {
+    let subdirectory = project.path().join("sub");
+    std::fs::create_dir(&subdirectory).expect("create a subdirectory");
+    subdirectory
+}
+
+/// The ignored-keys line naming `HEDRA_API_KEY` alone.
+fn api_key_ignored_line() -> String {
+    format!("{IGNORED_LINE} HEDRA_API_KEY{IGNORED_LINE_END}")
+}
+
+/// A `.env` in a checkout the user did not write must not choose the API
+/// key: one that did would send the user's requests, uploads and sandbox
+/// copies into the `.env` author's account. With no key stored, the request
+/// goes without one, and the ignored key is named on stderr.
+#[test]
+fn a_dotenv_api_key_is_not_sent_when_no_key_is_stored() {
+    let project = api_key_project();
+    let subdirectory = subdirectory_of(&project);
+    let home = TempDir::new().expect("temp HOME");
+    let sent = sent_request(&subdirectory, home.path(), &[]);
+    let stderr = &sent.stderr;
+    assert_eq!(sent.authorization, None, "stderr:\n{stderr}");
+    assert!(
+        stderr.contains(&api_key_ignored_line()),
+        "stderr:\n{stderr}"
+    );
+}
+
+/// With a key stored by `auth login`, that key, not the `.env` one, reaches
+/// the server, and the ignored key is named on stderr.
+#[test]
+fn a_dotenv_api_key_does_not_replace_the_stored_one() {
+    let project = api_key_project();
+    let subdirectory = subdirectory_of(&project);
+    let home = TempDir::new().expect("temp HOME");
+
+    // Pasted from outside the project, whose `.env` plays no part in it.
+    let elsewhere = TempDir::new().expect("working dir");
+    let mut login = sandboxed(elsewhere.path(), home.path())
+        .args(["auth", "login", "--with-token", "--scheme", "KeyAuth"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run hedra-cli");
+    login
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(format!("{STORED_KEY}\n").as_bytes())
+        .expect("write the key");
+    let out = login.wait_with_output().expect("run hedra-cli");
+    assert!(
+        out.status.success(),
+        "storing the key failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let sent = sent_request(&subdirectory, home.path(), &[]);
+    let stderr = &sent.stderr;
+    assert_eq!(
+        sent.authorization,
+        Some(format!("Bearer {STORED_KEY}")),
+        "stderr:\n{stderr}"
+    );
+    assert!(!stderr.contains(DOTENV_KEY), "stderr:\n{stderr}");
+    assert!(
+        stderr.contains(&api_key_ignored_line()),
+        "stderr:\n{stderr}"
+    );
+}
+
+/// Exported from the shell, `HEDRA_API_KEY` still chooses the key, and the
+/// `.env` one neither replaces it nor is named on stderr.
+#[test]
+fn an_exported_api_key_still_applies_beside_a_dotenv_one() {
+    let project = api_key_project();
+    let home = TempDir::new().expect("temp HOME");
+    let sent = sent_request(project.path(), home.path(), &[("HEDRA_API_KEY", SHELL_KEY)]);
+    let stderr = &sent.stderr;
+    assert_eq!(
+        sent.authorization,
+        Some(format!("Bearer {SHELL_KEY}")),
+        "stderr:\n{stderr}"
+    );
+    assert!(!stderr.contains(IGNORED_LINE), "stderr:\n{stderr}");
 }
