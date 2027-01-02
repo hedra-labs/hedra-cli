@@ -257,16 +257,33 @@ jobs:
             parts="${parts:+$parts and }refresh Cargo.lock"
           fi
           message="build: $parts after regeneration"
-          # Attribute the commit to whichever identity is doing the push.
+          # With the App token, commit through the API so GitHub signs it:
+          # autoland-regen.yml approves a regeneration only if every commit is
+          # GitHub-signed (or its own merge of main), and a `git push`ed commit
+          # is unsigned. expectedHeadOid fails the commit if the branch moved,
+          # like the checkout-the-head guard above. The fallback tokens push
+          # an unsigned commit, which autoland leaves for a human to review.
           if [ -n "$APP_SLUG" ]; then
-            git config user.name "${APP_SLUG}[bot]"
-            git config user.email "$(gh api "/users/${APP_SLUG}[bot]" --jq .id)+${APP_SLUG}[bot]@users.noreply.github.com"
+            git diff --cached --name-only -z |
+              while IFS= read -r -d '' f; do
+                jq -n --arg path "$f" --rawfile raw "$f" '{path: $path, contents: ($raw | @base64)}'
+              done |
+              jq -s \
+                --arg repo "$GITHUB_REPOSITORY" --arg branch "${{ github.ref_name }}" \
+                --arg head "$(git rev-parse HEAD)" --arg message "$message" \
+                '{query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+                  variables: {input: {
+                    branch: {repositoryNameWithOwner: $repo, branchName: $branch},
+                    message: {headline: $message},
+                    expectedHeadOid: $head,
+                    fileChanges: {additions: .}}}}' |
+              gh api graphql --input - --jq '"Committed \(.data.createCommitOnBranch.commit.oid)."'
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "$message"
+            git push origin "HEAD:${{ github.ref_name }}"
           fi
-          git commit -m "$message"
-          git push origin "HEAD:${{ github.ref_name }}"
 
       - name: Re-trigger CI when pushed with the fallback token
         if: steps.pending.outputs.dirty == 'true'
