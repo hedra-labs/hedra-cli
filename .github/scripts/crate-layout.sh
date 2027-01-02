@@ -4,8 +4,9 @@
 #
 # One place names the generated crate directories, so the next rename is a
 # two-line edit here rather than a hunt through two workflows and a patch
-# script. regen-shape.py can't source this, so it names them too: update its
-# path lists in the same change, or every regeneration is held for review. That is the whole job — there is no detection left to do now that the
+# script. (regen-shape.py can't source this, so it names them too: update its
+# path lists in the same change, or every regeneration is held for review.)
+# That is the whole job — there is no detection left to do now that the
 # ENG-10291 rename (hedra-sdk -> hedra-cli-sdk, hedra-types -> hedra-cli-types)
 # has landed on main.
 #
