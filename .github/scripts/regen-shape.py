@@ -2,13 +2,8 @@
 """Decide whether a fern-bot/ regeneration PR may land without a human.
 
 Called by the required `regen-shape` job in ci.yml. autoland-regen.yml approves
-and auto-merges every fern-api[bot] regeneration, so this job is the only thing
-standing between a regeneration and main. It used to refuse only .github/ and
-.fernignore, which let a regeneration change any dependency, add a build
-script, or rewrite the hand-patched runtime that holds API keys and TLS
-(src/http.rs, src/auth/) with nobody reading it.
-
-It is an allowlist now. Every changed path falls in one of three classes:
+and auto-merges every fern-api[bot] regeneration, so this job decides what may
+land unread. Every changed path falls in one of three classes:
 
   forbidden    .github/ and .fernignore. Always fails; a regeneration has no
                business there, and a PR touching ci.yml could rewrite this very
@@ -16,16 +11,17 @@ It is an allowlist now. Every changed path falls in one of three classes:
   autoland     The generated API surface (GENERATED below), plus the three
                crate manifests and Cargo.lock when the only change is a version
                stamp or the description's spec version.
-  review       Everything else: the vendored runtime under src/, hand-written
+  review       Everything else: the vendored runtime (src/ and the generated
+               crates' src/core/, which carry HTTP, TLS and auth), hand-written
                CLI files, a build.rs, any other manifest or lockfile change.
                Passes only once a human with write access has approved the
                PR's current head commit. autoland's own approval is a bot's and
                does not count, so the PR waits for a person, who approves and
                then re-runs this job.
 
-The src/ runtime is not generated-only: a generator bump rewrites it (last in
-bc3b886) and refresh-lockfile.yml re-patches src/http.rs. That is exactly why
-it lands through review rather than the allowlist.
+The runtime is not generated-only: a generator bump rewrites it (last in
+db5e9e7) and refresh-lockfile.yml re-patches src/http.rs. That is why it lands
+through review rather than the allowlist.
 
 Usage:
   regen-shape.py <base> <head>
@@ -42,10 +38,16 @@ import os
 import subprocess
 import sys
 import tomllib
-import urllib.error
 import urllib.request
+from collections.abc import Callable
+from enum import StrEnum
+from typing import Any
 
 FORBIDDEN = (".github/*", ".fernignore")
+
+# Generated, but the request runtime (HTTP client, OAuth token handling), so a
+# human reads it. Checked before GENERATED.
+RUNTIME = ("hedra-cli-sdk/src/core/*", "hedra-cli-types/src/core/*")
 
 # Paths only the generator writes. Derived from every `[fern-generated] Update
 # SDK` commit and every regeneration merge on main. Anything the generator also
@@ -65,6 +67,14 @@ MANIFESTS = ("Cargo.toml", "hedra-cli-sdk/Cargo.toml", "hedra-cli-types/Cargo.to
 LOCKFILE = "Cargo.lock"
 
 WRITE_PERMISSIONS = {"admin", "maintain", "write"}
+REVIEWS_PAGE_SIZE = 100
+API_TIMEOUT_SECONDS = 30
+
+
+class PathClass(StrEnum):
+    FORBIDDEN = "forbidden"
+    AUTOLAND = "autoland"
+    REVIEW = "review"
 
 
 def matches(path: str, patterns: tuple[str, ...]) -> bool:
@@ -78,7 +88,14 @@ def git(*args: str) -> str:
     ).stdout
 
 
-def show(rev: str, path: str) -> str | None:
+def changed_paths(base: str, head: str) -> list[str]:
+    # -z: raw names; without it git C-quotes non-ASCII paths, which then miss
+    # every pattern.
+    out = git("diff", "-z", "--name-only", "--no-renames", base, head)
+    return [p for p in out.split("\0") if p]
+
+
+def file_at(rev: str, path: str) -> str | None:
     proc = subprocess.run(
         ["git", "show", f"{rev}:{path}"],
         stdout=subprocess.PIPE,
@@ -88,16 +105,14 @@ def show(rev: str, path: str) -> str | None:
     return proc.stdout if proc.returncode == 0 else None
 
 
-def _drop_path_dep_versions(node):
-    # `{ path = "...", version = "..." }` dependencies on workspace members are
-    # restamped together with the members' own versions.
+def drop_member_dep_versions(node: Any) -> Any:
     if isinstance(node, dict):
-        out = {k: _drop_path_dep_versions(v) for k, v in node.items()}
+        out = {k: drop_member_dep_versions(v) for k, v in node.items()}
         if "path" in out:
             out.pop("version", None)
         return out
     if isinstance(node, list):
-        return [_drop_path_dep_versions(v) for v in node]
+        return [drop_member_dep_versions(v) for v in node]
     return node
 
 
@@ -107,7 +122,7 @@ def normalize_manifest(text: str) -> dict:
     if isinstance(package, dict):
         package.pop("version", None)
         package.pop("description", None)
-    return _drop_path_dep_versions(doc)
+    return drop_member_dep_versions(doc)
 
 
 def normalize_lock(text: str) -> list:
@@ -140,18 +155,20 @@ def only_version_stamps(path: str, old: str | None, new: str | None) -> bool:
         return False
 
 
-def classify(path: str, base: str, head: str) -> str:
+def classify(path: str, base: str, head: str) -> PathClass:
     if matches(path, FORBIDDEN):
-        return "forbidden"
+        return PathClass.FORBIDDEN
+    if matches(path, RUNTIME):
+        return PathClass.REVIEW
     if matches(path, GENERATED):
-        return "autoland"
+        return PathClass.AUTOLAND
     if path in MANIFESTS or path == LOCKFILE:
-        if only_version_stamps(path, show(base, path), show(head, path)):
-            return "autoland"
-    return "review"
+        if only_version_stamps(path, file_at(base, path), file_at(head, path)):
+            return PathClass.AUTOLAND
+    return PathClass.REVIEW
 
 
-def _get(url: str, token: str):
+def _get(url: str, token: str) -> Any:
     req = urllib.request.Request(
         url,
         headers={
@@ -160,23 +177,24 @@ def _get(url: str, token: str):
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(req, timeout=API_TIMEOUT_SECONDS) as resp:
         return json.load(resp)
 
 
-def latest_reviews(reviews: list) -> dict:
-    # A reviewer's latest approve / request-changes / dismissal is their verdict;
-    # plain comments do not change it.
-    latest: dict = {}
+def latest_verdict_by_reviewer(reviews: list[dict]) -> dict[str, dict]:
+    latest: dict[str, dict] = {}
     for r in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
-        if r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            latest[r["user"]["login"]] = r
+        login = (r.get("user") or {}).get("login")
+        if login and r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            latest[login] = r
     return latest
 
 
-def human_approvers(reviews: list, head_sha: str, permission_of) -> list[str]:
+def human_approvers(
+    reviews: list[dict], head_sha: str, permission_of: Callable[[str], str]
+) -> list[str]:
     approvers = []
-    for login, r in sorted(latest_reviews(reviews).items()):
+    for login, r in sorted(latest_verdict_by_reviewer(reviews).items()):
         if r["state"] != "APPROVED" or r.get("commit_id") != head_sha:
             continue
         if r["user"].get("type") != "User":
@@ -192,12 +210,14 @@ def github_approvers() -> list[str]:
     pr = os.environ["PR_NUMBER"]
     head_sha = os.environ["HEAD_SHA"]
     api = f"https://api.github.com/repos/{repo}"
-    reviews: list = []
+    reviews: list[dict] = []
     page = 1
     while True:
-        batch = _get(f"{api}/pulls/{pr}/reviews?per_page=100&page={page}", token)
+        batch = _get(
+            f"{api}/pulls/{pr}/reviews?per_page={REVIEWS_PAGE_SIZE}&page={page}", token
+        )
         reviews.extend(batch)
-        if len(batch) < 100:
+        if len(batch) < REVIEWS_PAGE_SIZE:
             break
         page += 1
 
@@ -214,26 +234,26 @@ def main(argv: list[str]) -> int:
         print(__doc__.split("Usage:")[1].strip(), file=sys.stderr)
         return 2
     base, head = argv[1], argv[2]
-    changed = [p for p in git("diff", "--name-only", "--no-renames", base, head).splitlines() if p]
+    changed = changed_paths(base, head)
     print(f"Changed files ({len(changed)}):")
-    classes: dict[str, list[str]] = {"forbidden": [], "autoland": [], "review": []}
+    classes: dict[PathClass, list[str]] = {c: [] for c in PathClass}
     for path in changed:
         cls = classify(path, base, head)
         classes[cls].append(path)
         print(f"  {cls:9} {path}")
 
-    if classes["forbidden"]:
-        for path in classes["forbidden"]:
+    if classes[PathClass.FORBIDDEN]:
+        for path in classes[PathClass.FORBIDDEN]:
             print(f"::error::A regeneration must not touch .github/ or .fernignore ({path}).")
         return 1
 
-    if not classes["review"]:
+    if not classes[PathClass.REVIEW]:
         print("OK: every change is generator-owned; regeneration shape check passed.")
         return 0
 
     try:
         approvers = github_approvers()
-    except (KeyError, urllib.error.URLError, ValueError) as exc:
+    except (KeyError, OSError, ValueError, TypeError) as exc:
         print(f"::error::Could not read the PR's reviews ({exc}); failing closed.")
         approvers = []
 
@@ -246,7 +266,7 @@ def main(argv: list[str]) -> int:
         "needs a human: someone with write access must review and approve the current "
         "head commit, then re-run this job. Files:"
     )
-    for path in classes["review"]:
+    for path in classes[PathClass.REVIEW]:
         print(f"::error::  {path}")
     return 1
 

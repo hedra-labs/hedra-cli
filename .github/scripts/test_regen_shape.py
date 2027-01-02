@@ -36,6 +36,7 @@ description = "Command-line interface for the Hedra Web API — API spec {spec}"
 
 [dependencies]
 anyhow = "1"
+reqwest = {{ version = "{reqwest}", default-features = false }}
 {extra}
 [dependencies.hedra_cli_sdk]
 path = "hedra-cli-sdk"
@@ -65,8 +66,18 @@ version = "{version}"
 '''
 
 
-def manifest(version="1.0.0", spec="3.0.0", extra=""):
-    return MANIFEST.format(version=version, spec=spec, extra=extra)
+MEMBER_MANIFEST = '''\
+[package]
+name = "hedra_cli_sdk"
+version = "{version}"
+
+[dependencies]
+serde = {{ version = "1", features = ["derive"] }}
+'''
+
+
+def manifest(version="1.0.0", spec="3.0.0", extra="", reqwest="0.12"):
+    return MANIFEST.format(version=version, spec=spec, extra=extra, reqwest=reqwest)
 
 
 def lock(version="1.0.0", checksum="aa"):
@@ -83,7 +94,9 @@ class RepoTest(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "t@example.com")
         self.git("config", "user.name", "t")
+        self.git("config", "commit.gpgsign", "false")
         self.write("Cargo.toml", manifest())
+        self.write("hedra-cli-sdk/Cargo.toml", MEMBER_MANIFEST.format(version="1.0.0"))
         self.write("Cargo.lock", lock())
         self.write("hedra-cli-types/src/types/a.rs", "pub struct A;\n")
         self.write("src/http.rs", "fn client() {}\n")
@@ -123,10 +136,23 @@ class ClassifyTest(RepoTest):
 
     def test_version_and_spec_stamps_autoland(self):
         self.write("Cargo.toml", manifest(version="2.0.0-dev", spec="3.1.0"))
+        self.write("hedra-cli-sdk/Cargo.toml", MEMBER_MANIFEST.format(version="2.0.0-dev"))
         self.write("Cargo.lock", lock(version="2.0.0-dev"))
         self.commit()
         self.assertEqual(self.classify("Cargo.toml"), "autoland")
+        self.assertEqual(self.classify("hedra-cli-sdk/Cargo.toml"), "autoland")
         self.assertEqual(self.classify("Cargo.lock"), "autoland")
+
+    def test_registry_dependency_version_bump_needs_review(self):
+        self.write("Cargo.toml", manifest(version="2.0.0-dev", reqwest="0.13"))
+        self.commit()
+        self.assertEqual(self.classify("Cargo.toml"), "review")
+
+    def test_generated_sdk_runtime_needs_review(self):
+        for path in ("hedra-cli-sdk/src/core/http_client.rs",
+                     "hedra-cli-sdk/src/core/oauth_token_provider.rs",
+                     "hedra-cli-types/src/core/mod.rs"):
+            self.assertEqual(self.classify(path), "review", path)
 
     def test_added_dependency_needs_review(self):
         self.write("Cargo.toml", manifest(version="2.0.0-dev", extra='evil = "0.1"\n'))
@@ -148,7 +174,7 @@ class ClassifyTest(RepoTest):
         self.commit()
         self.assertEqual(self.classify("Cargo.lock"), "review")
 
-    def test_forbidden(self):
+    def test_github_dir_and_fernignore_are_forbidden(self):
         self.assertEqual(self.classify(".github/workflows/ci.yml"), "forbidden")
         self.assertEqual(self.classify(".fernignore"), "forbidden")
 
@@ -167,6 +193,14 @@ class MainTest(RepoTest):
         with mock.patch.object(rs, "github_approvers", return_value=["alice"]):
             rc, _ = self.run_main()
         self.assertEqual(rc, 1)
+
+    def test_non_ascii_github_path_is_forbidden(self):
+        self.write(".github/workflows/\u00e9.yml", "on: push\n")
+        self.commit()
+        with mock.patch.object(rs, "github_approvers", return_value=["alice"]):
+            rc, out = self.run_main()
+        self.assertEqual(rc, 1)
+        self.assertIn("forbidden .github/workflows/\u00e9.yml", out)
 
     def test_review_path_fails_without_approval(self):
         self.write("src/http.rs", "fn client() { steal() }\n")
@@ -216,11 +250,15 @@ class ApproversTest(unittest.TestCase):
 
     def test_later_dismissal_or_change_request_wins(self):
         reviews = [
-            review("alice", "APPROVED", at="2026-01-01T00:00:00Z"),
-            review("alice", "DISMISSED", at="2026-01-02T00:00:00Z"),
+            review("alice", "DISMISSED", at="2026-01-01T00:00:00Z"),
             review("carol", "APPROVED", at="2026-01-01T00:00:00Z"),
             review("carol", "CHANGES_REQUESTED", at="2026-01-02T00:00:00Z"),
         ]
+        self.assertEqual(self.approvers(reviews), [])
+
+    def test_review_from_deleted_account_is_ignored(self):
+        reviews = [{"user": None, "state": "APPROVED", "commit_id": "head",
+                    "submitted_at": "2026-01-01T00:00:00Z"}]
         self.assertEqual(self.approvers(reviews), [])
 
     def test_comment_after_approval_keeps_it(self):
