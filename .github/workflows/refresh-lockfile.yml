@@ -107,9 +107,9 @@
 #      this repo — same native re-trigger, but a personal credential.
 #   3. GITHUB_TOKEN, whose push fires no workflows: the last step then
 #      explicitly dispatches ci.yml on the branch (workflow_dispatch is exempt
-#      from the no-retrigger rule). That run validates the commit but cannot
-#      satisfy the PR's required `rust` check, so a human must approve the
-#      parked pull_request runs.
+#      from the no-retrigger rule). Branch protection reads required checks
+#      per commit, so that run's `rust` and `regen-shape` results are the ones
+#      recorded on the refreshed head.
 
 name: Refresh lockfile
 
@@ -137,13 +137,13 @@ jobs:
       - name: Mint app token
         id: app-token
         if: vars.SDK_BOT_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.SDK_BOT_APP_CLIENT_ID }}
           private-key: ${{ secrets.SDK_BOT_APP_PRIVATE_KEY }}
 
       - name: Checkout branch head
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.ref_name }}
           token: ${{ steps.app-token.outputs.token || secrets.LOCKFILE_REFRESH_TOKEN || github.token }}
@@ -152,7 +152,7 @@ jobs:
       # Cargo.toml that no build script uses, and Cargo warns about it. The
       # default, `deny`, makes every Cargo warning an error.
       - name: Set up Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           build-warnings: warn
 
