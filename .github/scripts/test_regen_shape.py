@@ -250,7 +250,8 @@ class ApproversTest(unittest.TestCase):
 
     def test_later_dismissal_or_change_request_wins(self):
         reviews = [
-            review("alice", "DISMISSED", at="2026-01-01T00:00:00Z"),
+            review("alice", "APPROVED", at="2026-01-01T00:00:00Z"),
+            review("alice", "DISMISSED", at="2026-01-02T00:00:00Z"),
             review("carol", "APPROVED", at="2026-01-01T00:00:00Z"),
             review("carol", "CHANGES_REQUESTED", at="2026-01-02T00:00:00Z"),
         ]

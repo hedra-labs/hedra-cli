@@ -107,9 +107,9 @@
 #      this repo — same native re-trigger, but a personal credential.
 #   3. GITHUB_TOKEN, whose push fires no workflows: the last step then
 #      explicitly dispatches ci.yml on the branch (workflow_dispatch is exempt
-#      from the no-retrigger rule). Branch protection reads required checks
-#      per commit, so that run's `rust` and `regen-shape` results are the ones
-#      recorded on the refreshed head.
+#      from the no-retrigger rule). That run validates the commit but cannot
+#      satisfy the PR's required `rust` check, so a human must approve the
+#      parked pull_request runs.
 
 name: Refresh lockfile
 

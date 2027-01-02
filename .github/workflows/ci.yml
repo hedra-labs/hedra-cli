@@ -177,8 +177,9 @@ jobs:
         run: cargo test --locked -p hedra_cli_sandbox
 
   # Contract for what a fern-api[bot] regeneration may change. Required status
-  # check; autoland-regen.yml will not merge a PR without it. Always runs and
-  # no-ops off fern-bot/ branches so it stays satisfiable on human PRs.
+  # check; autoland-regen.yml will not merge a PR without it. Always runs, and
+  # passes without checking anything only when no open fern-bot/ PR is headed
+  # at the commit, so it stays satisfiable on human PRs.
   #
   # An allowlist, not a denylist: autoland approves every regeneration with a
   # bot token, so this job is the only review a fern-bot/ PR gets. Only the
@@ -186,7 +187,8 @@ jobs:
   # a dependency, a build.rs, the vendored runtime under src/ (http.rs, auth/),
   # a hand-written CLI file — fails until someone with write access approves
   # the PR's head commit and re-runs this job. .github/ and .fernignore always
-  # fail. The path classes live in .github/scripts/regen-shape.py.
+  # fail. The path classes live in .github/scripts/regen-shape.py, and the
+  # copy on main is the one that runs.
   #
   # hedra-cli has no version rule: both places the version surfaces
   # (src/http.rs, src/app.rs) read env!("CARGO_PKG_VERSION"), so manifest-vs-
@@ -196,13 +198,18 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      pull-requests: read
+      # Posts one comment on a regeneration held for review. Nothing from the
+      # PR runs here: the policy comes from main and the checkout is only read.
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
+      # PR selection, merge bases and the verdict all live in the script (and
+      # its tests); see `regen-shape.py ci`.
       - name: Validate regeneration diff shape
         env:
           EVENT_PR: ${{ github.event.pull_request.number }}
@@ -211,35 +218,15 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-
-          # Branch protection reads a required check per commit, not per event
-          # or branch. Any run at a regeneration's head SHA — this PR, a
-          # workflow_dispatch from refresh-lockfile.yml, another branch or a
-          # fork at the same commit — records this check for that regeneration,
-          # so every run checks each open fern-bot/ PR headed at its commit.
-          HEAD_SHA="$(git rev-parse HEAD)"
-          prs="$(gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/pulls" --jq \
-            ".[] | select(.state == \"open\" and .head.sha == \"${HEAD_SHA}\" and (.head.ref | startswith(\"fern-bot/\"))) | .number")"
-          if [[ -n "$EVENT_PR" && "$EVENT_REF" == fern-bot/* ]]; then
-            prs+=$'\n'"$EVENT_PR"
-          fi
-          prs="$(sed '/^$/d' <<<"$prs" | sort -un)"
-
-          if [[ -z "$prs" ]]; then
-            if [[ "$EVENT_REF" == fern-bot/* ]]; then
-              echo "::error::No open PR has ${EVENT_REF} at ${HEAD_SHA} as its head; failing closed."
-              exit 1
-            fi
-            echo "No open fern-bot/ PR is headed at ${HEAD_SHA} — shape check skipped."
-            exit 0
-          fi
-
           git fetch --no-tags origin main
-          base="$(git merge-base origin/main HEAD)"
-          rc=0
-          for pr in $prs; do
-            echo "::group::Regeneration PR #${pr}"
-            PR_NUMBER="$pr" HEAD_SHA="$HEAD_SHA" python3 .github/scripts/regen-shape.py "$base" HEAD || rc=1
-            echo "::endgroup::"
-          done
-          exit "$rc"
+          # Judge with main's copy: the PR's copy is part of what is judged.
+          policy=.github/scripts/regen-shape.py
+          script="$RUNNER_TEMP/regen-shape.py"
+          if git show "origin/main:$policy" > "$script" 2>/dev/null && grep -q '^def ci(' "$script"; then
+            :
+          else
+            # Only until the PR that adds `ci` lands; after that main always has it.
+            echo "::warning::main has no regen-shape.py ci entry point yet; using this branch's copy."
+            cp "$policy" "$script"
+          fi
+          python3 -I "$script" ci
