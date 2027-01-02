@@ -566,7 +566,10 @@ stderr. If you set one of those yourself, set it in your shell. A `.env` that se
 rather than letting it run against the default API. Standard `HTTPS_PROXY` / `HTTP_PROXY` /
 `NO_PROXY` / `SSL_CERT_FILE` are honored when exported from the shell. A `.env` cannot choose
 the API key, so a checkout you did not write cannot swap the key `auth login` stored for one
-of its author's; to use another key, export `HEDRA_API_KEY` in your shell.
+of its author's; to use another key, export `HEDRA_API_KEY` in your shell. A `.env` written for
+the Hedra SDKs, which read `HEDRA_API_KEY` from it, therefore has the CLI name that key on
+stderr and keep using the stored one; exporting the key in your shell makes the CLI use it
+instead of the stored one, in every directory.
 
 Known limitations of `.env` loading:
 
