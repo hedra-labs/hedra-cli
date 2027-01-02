@@ -205,37 +205,41 @@ jobs:
 
       - name: Validate regeneration diff shape
         env:
-          EVENT: ${{ github.event_name }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          EVENT_PR: ${{ github.event.pull_request.number }}
+          EVENT_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
 
-          if [[ "$EVENT" != "pull_request" && "$EVENT" != "workflow_dispatch" ]]; then
-            echo "Not a pull_request or workflow_dispatch event — nothing to check."
-            exit 0
+          # Branch protection reads a required check per commit, not per event
+          # or branch. Any run at a regeneration's head SHA — this PR, a
+          # workflow_dispatch from refresh-lockfile.yml, another branch or a
+          # fork at the same commit — records this check for that regeneration,
+          # so every run checks each open fern-bot/ PR headed at its commit.
+          HEAD_SHA="$(git rev-parse HEAD)"
+          prs="$(gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/pulls" --jq \
+            ".[] | select(.state == \"open\" and .head.sha == \"${HEAD_SHA}\" and (.head.ref | startswith(\"fern-bot/\"))) | .number")"
+          if [[ -n "$EVENT_PR" && "$EVENT_REF" == fern-bot/* ]]; then
+            prs+=$'\n'"$EVENT_PR"
           fi
-          if [[ "$HEAD_REF" != fern-bot/* ]]; then
-            echo "Branch '$HEAD_REF' is not under fern-bot/ — shape check skipped."
-            exit 0
-          fi
+          prs="$(sed '/^$/d' <<<"$prs" | sort -un)"
 
-          # refresh-lockfile.yml dispatches this workflow on a fern-bot branch
-          # after pushing with GITHUB_TOKEN; that run's regen-shape result is
-          # the one recorded on the new head, so it must check the same PR.
-          if [[ "$EVENT" == "workflow_dispatch" ]]; then
-            HEAD_SHA="$(git rev-parse HEAD)"
-            PR_NUMBER="$(gh api "repos/${REPO}/pulls?state=open&head=${REPO%%/*}:${HEAD_REF}" --jq '.[0].number // empty')"
-            if [[ -z "$PR_NUMBER" ]]; then
-              echo "::error::No open PR for ${HEAD_REF}; failing closed."
+          if [[ -z "$prs" ]]; then
+            if [[ "$EVENT_REF" == fern-bot/* ]]; then
+              echo "::error::No open PR has ${EVENT_REF} at ${HEAD_SHA} as its head; failing closed."
               exit 1
             fi
-            export HEAD_SHA PR_NUMBER
+            echo "No open fern-bot/ PR is headed at ${HEAD_SHA} — shape check skipped."
+            exit 0
           fi
 
           git fetch --no-tags origin main
           base="$(git merge-base origin/main HEAD)"
-          python3 .github/scripts/regen-shape.py "$base" HEAD
+          rc=0
+          for pr in $prs; do
+            echo "::group::Regeneration PR #${pr}"
+            PR_NUMBER="$pr" HEAD_SHA="$HEAD_SHA" python3 .github/scripts/regen-shape.py "$base" HEAD || rc=1
+            echo "::endgroup::"
+          done
+          exit "$rc"
