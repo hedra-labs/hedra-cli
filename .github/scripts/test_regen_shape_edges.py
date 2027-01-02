@@ -132,6 +132,9 @@ class ContentX(t.RepoTest):
             {"/models": {"get": {"operationId": "models", "security": [{"KeyAuth": []}]}}})),
             "autoland")
 
+    def test_removed_operation_autolands(self):
+        self.assertEqual(self.spec(lambda d: d["paths"].pop("/jobs")), "autoland")
+
     def test_server_changes_need_review(self):
         for mutate in (
             lambda d: d["servers"][0].update(url="https://evil.example"),
@@ -146,6 +149,17 @@ class ContentX(t.RepoTest):
         for mutate in (
             lambda d: d.update(security=[{"KeyAuth": []}]),
             lambda d: d["components"]["securitySchemes"]["KeyAuth"].update(scheme="basic"),
+        ):
+            with self.subTest(mutate):
+                self.git("reset", "-q", "--hard", self.base)
+                self.assertEqual(self.spec(mutate), "review")
+
+    def test_operation_security_changes_need_review(self):
+        for mutate in (
+            lambda d: d["paths"]["/jobs"]["get"].update(security=[]),
+            lambda d: d["paths"]["/jobs"]["get"].pop("security"),
+            lambda d: d["paths"]["/jobs"].update(
+                {"post": {"operationId": "anon", "security": [{"Other": []}]}}),
         ):
             with self.subTest(mutate):
                 self.git("reset", "-q", "--hard", self.base)

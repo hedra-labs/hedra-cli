@@ -205,30 +205,66 @@ def only_version_stamps(path: str, old: str | None, new: str | None) -> bool:
         return False
 
 
-def openapi_trust_surface(text: str) -> str:
-    """Where requests go and how they authenticate: every `servers` list, the
-    top-level `security` and `components.securitySchemes`."""
+def openapi_trust_surface(text: str) -> tuple[str, dict[str, str]]:
+    """Where requests go and how they authenticate. Returns every `servers`
+    list, the top-level `security` and `components.securitySchemes` (which
+    must not change), and each operation's `security` by location (which
+    overrides the top-level one in src/openapi/parser.rs)."""
     doc = json.loads(text)
     servers = []
+    op_security = {}
 
-    def walk(node: Any, where: str) -> None:
+    # Locations are JSON key lists: path keys like "/jobs" contain slashes.
+    def walk(node: Any, where: list) -> None:
         if isinstance(node, dict):
             for k, v in node.items():
                 if k == "servers":
                     servers.append([where, v])
-                walk(v, f"{where}/{k}")
+                elif k == "security" and where:
+                    op_security[json.dumps(where)] = json.dumps(v, sort_keys=True)
+                walk(v, [*where, k])
         elif isinstance(node, list):
             for i, v in enumerate(node):
-                walk(v, f"{where}/{i}")
+                walk(v, [*where, i])
 
-    walk(doc, "")
-    return json.dumps(
+    walk(doc, [])
+    fixed = json.dumps(
         {
             "servers": servers,
             "security": doc.get("security"),
             "securitySchemes": (doc.get("components") or {}).get("securitySchemes"),
         },
         sort_keys=True,
+    )
+    return fixed, op_security
+
+
+def openapi_routine(old: str, new: str) -> bool:
+    """An existing operation keeps its `security` (dropping it falls back to
+    the top-level one); a new one may only use a requirement the spec
+    already had."""
+    old_fixed, old_ops = openapi_trust_surface(old)
+    new_fixed, new_ops = openapi_trust_surface(new)
+    known = set(old_ops.values())
+
+    def still_there(where: str) -> bool:
+        node: Any = json.loads(new)
+        for key in json.loads(where):
+            if isinstance(node, list) and isinstance(key, int) and key < len(node):
+                node = node[key]
+            elif isinstance(node, dict) and key in node:
+                node = node[key]
+            else:
+                return False
+        return True
+
+    return (
+        old_fixed == new_fixed
+        and all(
+            old_ops[where] == sec if where in old_ops else sec in known
+            for where, sec in new_ops.items()
+        )
+        and not any(still_there(where) for where in old_ops.keys() - new_ops.keys())
     )
 
 
@@ -237,7 +273,7 @@ def only_routine_change(path: str, old: str | None, new: str | None) -> bool:
         return False
     if path == OPENAPI:
         try:
-            return openapi_trust_surface(old) == openapi_trust_surface(new)
+            return openapi_routine(old, new)
         except (ValueError, AttributeError):
             return False
     if path == CLI_MAIN:
