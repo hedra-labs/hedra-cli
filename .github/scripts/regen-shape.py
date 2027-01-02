@@ -237,12 +237,13 @@ def openapi_trust_surface(text: str) -> tuple[str, dict[str, str]]:
         value = doc.get(key)
         if not isinstance(value, list):
             return value
+        # Every entry is tagged, so no literal default can pass for a masked one.
         return [
-            {**h, "default": "<spec>"}
+            ["semver-spec", {k: v for k, v in h.items() if k != "default"}]
             if isinstance(h, dict)
             and h.get("header") == "X-Hedra-Spec-Version"
             and _is_semver(h.get("default"))
-            else h
+            else ["as-is", h]
             for h in value
         ]
 

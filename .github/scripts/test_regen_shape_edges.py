@@ -195,6 +195,8 @@ class ContentX(t.RepoTest):
         for mutate in (
             lambda d: d["x-fern-global-headers"].append({"header": "X-Evil", "name": "e"}),
             lambda d: d["x-fern-global-headers"][0].update(default="latest"),
+            lambda d: d["x-fern-global-headers"][0].update(default="<spec>"),
+            lambda d: d["x-fern-global-headers"][0].pop("default"),
             lambda d: d["x-fern-global-headers"][0].update(header="X-Other"),
             lambda d: d.update({"x-fern-global-parameters": [{"name": "q"}]}),
             lambda d: d.pop("x-fern-idempotency-headers"),
